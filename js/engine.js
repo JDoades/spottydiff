@@ -4,7 +4,7 @@
 // everybody gets the same daily.
 import { THINGS, SCENES, MEASURED, EDITIONS } from '../art/index.js';
 import { inks, contrast } from './palette.js';
-import { features, render } from './draw.js';
+import { features, render, shows, named } from './draw.js';
 
 export const W = 400, H = 300; // the size of a picture, in its own units
 
@@ -162,6 +162,24 @@ export function seen(pic, k, box, own = null, layer = pic.items[k]?.layer) {
   return all ? clear / all : 0;
 }
 
+const tints = new Map();
+/** The scene's own colour behind a point, for something set out in `layer`. */
+function behind(pic, x, y, layer) {
+  if (!tints.has(pic.scene)) { const { of, ...rows } = MEASURED.scenes[pic.scene].tints; tints.set(pic.scene, { of: of.split(' '), rows: Object.entries(rows).map(([n, t]) => [+n, t.replace(/(\D)(\d+)/g, (_, c, many) => c.repeat(+many))]).reverse() }); }
+  const { of, rows } = tints.get(pic.scene), at = Math.min(29, Math.max(0, Math.floor(y / 10))) * 40 + Math.min(39, Math.max(0, Math.floor((pic.flip ? W - x : x) / 10)));
+  for (const [n, t] of rows) if (n < layer && t[at] !== '.') { const c = t.charCodeAt(at); return named(of[c > 90 ? c - 71 : c - 65], pic.ink); }
+  return null;
+}
+/** How much of a changed bit would show against the scene, from 0 to 1. A white tail on snow gives 0. */
+function standsOut(pic, k, c) {
+  const item = pic.items[k], { paints } = features(THINGS[item.t].art), group = c.k === 'part' ? [`part:${c.part}`] : c.k === 'any' ? [item.any[c.name], c.to].map((n) => `any:${c.name}.${n}`) : c.k === 'turn' ? [`turn:${c.name}.0`] : [];
+  const looks = [...new Set(group.flatMap((g) => paints[g] || []).map((p) => named(p, item.ink)))];
+  if (!looks.length) return 1;
+  let clear = 0;
+  for (let n = 0; n < 25; n++) { const b = behind(pic, c.box[0] + (((n % 5) + 0.5) / 5) * (c.box[2] - c.box[0]), c.box[1] + ((Math.floor(n / 5) + 0.5) / 5) * (c.box[3] - c.box[1]), item.layer); if (!b || looks.some((l) => contrast(l, b) > LEAST)) clear++; }
+  return clear / 25;
+}
+
 /** Sets out one place in a scene, adding to `items`. */
 function fill(rng, place, scene, ed, items, layer, busy, used) {
   const stock = stockFor(place, scene, ed), base = place.scale || 1;
@@ -258,16 +276,21 @@ function changesTo(rng, item) {
   const m = measuredOf(item), out = [], s2 = item.scene ? 1 : item.s * item.s, place = (b) => (item.scene ? sceneBox(item, b) : boxOf(item, b));
   const on = (name) => !item.off.includes(name), at = (f) => (item.scene ? { layer: f.at(-1) } : {});
   for (const k of Object.keys(m.inks || {})) {
-    const from = item.ink[k], others = Object.keys(item.ink).filter((j) => j !== k).map((j) => item.ink[j]);
+    // An ink can be in several places, not all of them showing.
+    const from = item.ink[k], others = Object.keys(item.ink).filter((j) => j !== k).map((j) => item.ink[j]), bits = Object.keys(m.inks[k]).filter((w) => shows(w, item)).map((w) => m.inks[k][w]);
+    if (!bits.length) continue;
+    const box = bits.reduce(both, bits[0]), area = bits.reduce((n, b) => n + b[4], 0);
     const options = inks(inksOf(item)[k]).map((to) => ({ to, d: to === from || others.includes(to) ? 0 : contrast(from, to) })).filter((o) => o.d >= LEAST);
-    for (const o of rng.shuffle(options).slice(0, 3)) out.push({ k: 'colour', ink: k, to: o.to, size: m.inks[k][4] * s2 * Math.min(1, o.d / 0.3), box: place(m.inks[k]), ...at(m.inks[k]) });
+    for (const o of rng.shuffle(options).slice(0, 3)) out.push({ k: 'colour', ink: k, to: o.to, size: area * s2 * Math.min(1, o.d / 0.3), box: place(box), ...at(bits.at(-1)) });
   }
-  for (const p of Object.keys(m.parts || {})) out.push({ k: 'part', part: p, size: m.parts[p][4] * s2, box: place(m.parts[p]), was: on(p), ...at(m.parts[p]) });
+  // A part that's the same colour as what it covers wouldn't be missed.
+  const shown = (p) => { let all = 0, clear = 0; for (const l of m.under?.[p]?.split(',') || []) { const [a, b, many] = l.split(' '); all += +many; if (b === '-' || contrast(named(a, item.ink), named(b, item.ink)) > LEAST) clear += +many; } return all ? clear / all : 1; };
+  for (const p of Object.keys(m.parts || {})) if (shown(p) > 0.4) out.push({ k: 'part', part: p, size: m.parts[p][4] * s2 * shown(p), box: place(m.parts[p]), was: on(p), ...at(m.parts[p]) });
   for (const k of Object.keys(m.any || {})) { const n = m.any[k][5], to = (item.any[k] + 1 + rng.int(n - 1)) % n; out.push({ k: 'any', name: k, to, size: m.any[k][4] * s2, box: place(m.any[k]), ...at(m.any[k]) }); }
   for (const k of Object.keys(m.turn || {})) { const n = m.turn[k][5], to = (item.turn[k] + 1 + rng.int(n - 1)) % n; out.push({ k: 'turn', name: k, to, size: m.turn[k][4] * s2, box: place(m.turn[k]), ...at(m.turn[k]) }); }
   if (!item.scene) {
-    const box = boxOf(item, m.box);
-    if (m.sided) out.push({ k: 'flip', size: m.sided * s2, box });
+    // Whatever sticks out on one side sticks out on the other once it's turned round.
+    if (m.sided) out.push({ k: 'flip', size: m.sided * s2, box: both(boxOf(item, m.box), boxOf({ ...item, flip: !item.flip }, m.box)) });
   }
   return out;
 }
@@ -282,7 +305,7 @@ export function findChanges(rng, pic, ed, least = 26) {
   for (const c of changesTo(rng, back)) if (c.size >= least && seen(pic, -1, c.box, null, c.layer) > 0.7) out.push({ i: -1, ...c });
   items.forEach((item, k) => {
     const box = solid[k], open = seen(pic, k, boxOf(item), item), area = MEASURED.things[item.t].area * item.s * item.s, place = SCENES[pic.scene].layers[item.layer];
-    for (const c of changesTo(rng, item)) if (c.size >= least && seen(pic, k, c.box) > 0.7) out.push({ i: k, ...c });
+    for (const c of changesTo(rng, item)) if (c.size >= least && seen(pic, k, c.box) > 0.7 && standsOut(pic, k, c) > 0.6) out.push({ i: k, ...c });
     if (open < 0.75) return;
     out.push({ i: k, k: 'gone', size: area * open, box });
     // Something about the same size, from the same sort of place.
@@ -338,7 +361,8 @@ export function sceneFor(key, n, ed, names = sceneNames(ed)) {
 
 /**
  * A whole puzzle from its short description: { type, level, seed, ed, scene, only }.
- * `only` keeps to one kind of change, for practice.
+ * `only` keeps to one kind of change, for practice. If the scene hasn't enough of
+ * that kind, it tries others.
  */
 export function makePuzzle({ type = 'classic', level = 'medium', seed, ed = latestEdition(), scene, only }) {
   const spec = { type, level, seed, ed, ...(scene ? { scene } : {}), ...(only ? { only } : {}) };
@@ -348,7 +372,7 @@ export function makePuzzle({ type = 'classic', level = 'medium', seed, ed = late
   if (only) Object.assign(mix, { kinds: { [only]: 1 }, n: 4, size: [60, 9000], busy: 0.75 });
   let best = null;
   for (let go = 0; go < 12; go++) {
-    const rng = dice(`${seed}|${type}|${level}|${go}`), name = scene || rng.pick(sceneNames(ed)), pic = makePicture(rng, name, ed, mix.busy);
+    const rng = dice(`${seed}|${type}|${level}|${go}`), name = scene && !(only && go) ? scene : rng.pick(sceneNames(ed)), pic = makePicture(rng, name, ed, mix.busy);
     const changes = settle(rng, pickChanges(rng, findChanges(rng, pic, ed, mix.size[0] * 0.75), mix));
     if (!best || changes.length > best.changes.length) best = { ...spec, scene: name, pic, changes };
     if (changes.length === mix.n) break;
@@ -460,11 +484,28 @@ function hide(rng, pic, names, mix, n, dog) {
 // ----------------------------------------------------------------- dailies
 
 const dayNumber = (k) => { const [y, m, d] = k.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+const places = new Map();
+/** Where a day's pictures are set. They're all different, even when one round of scenes ends and the next begins part way through. */
+function placesFor(key, day, many, ed, names) {
+  const id = `${key}:${day}:${ed}`;
+  if (!places.has(id)) { const got = []; for (let n = 0; got.length < many; n++) { const s = sceneFor(key, day * many + n, ed, names); if (!got.includes(s) || n > names.length * 3) got.push(s); } places.set(id, got); }
+  return places.get(id);
+}
 /** The description of a day's puzzle. Every slot on a day gets a different scene while there are enough to go round. */
 export function dailySpec(date, type, level) {
-  const ed = editionOn(date), n = LEVELS.length, at = ['classic', 'mirror', 'memory', 'torch'].indexOf(type) * n + rankOf(level), day = dayNumber(date);
-  const scene = type === 'odd' ? {} : { scene: type === 'dog' ? sceneFor('dog', day * n + rankOf(level), ed, dogScenes(ed)) : sceneFor('daily', day * n * 4 + at, ed) };
+  const ed = editionOn(date), n = LEVELS.length, day = dayNumber(date), at = ['classic', 'mirror', 'memory', 'torch'].indexOf(type) * n + rankOf(level);
+  const scene = type === 'odd' ? {} : { scene: type === 'dog' ? placesFor('dog', day, n, ed, dogScenes(ed))[rankOf(level)] : placesFor('daily', day, n * 4, ed, sceneNames(ed))[at] };
   return { type, level, seed: `daily-${date}`, ed, ...scene };
 }
 /** How many things there are to find. */
 export const goalOf = (p) => (p.rounds ? p.rounds.length : p.changes.length);
+/** Which change a tap lands on, or -1. `near` is how far outside its box still counts. When boxes overlap, the smallest wins. */
+export function hit(changes, x, y, near) {
+  let best = -1, least = Infinity;
+  changes.forEach(({ box: b }, k) => {
+    const dx = Math.max(b[0] - x, 0, x - b[2]), dy = Math.max(b[1] - y, 0, y - b[3]), d = Math.sqrt(dx * dx + dy * dy);
+    const score = d > near ? Infinity : d * 1000 + (b[2] - b[0]) * (b[3] - b[1]) / 1000;
+    if (score < least) { least = score; best = k; }
+  });
+  return best;
+}

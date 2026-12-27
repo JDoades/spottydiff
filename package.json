@@ -7,6 +7,7 @@
     "art": "node scripts/art.mjs",
     "stamp": "node scripts/stamp.mjs",
     "test": "node scripts/stamp.mjs --check && node --test tests/*.test.mjs",
+    "test:pictures": "node tests/pictures.mjs",
     "test:ui": "node tests/ui.mjs",
     "test:offline": "node tests/offline.mjs",
     "test:update": "node tests/update.mjs"

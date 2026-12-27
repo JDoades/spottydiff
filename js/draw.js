@@ -21,11 +21,23 @@ export function parse(src) {
   return root;
 }
 const parsed = new Map();
-export const tree = (src) => { if (!parsed.has(src)) parsed.set(src, parse(src)); return parsed.get(src); };
+export const tree = (src) => { if (typeof src !== 'string') return src; if (!parsed.has(src)) parsed.set(src, parse(src)); return parsed.get(src); };
 
-/** Everything about a piece of art that can vary: { parts: [{ name, maybe }], any: { name: count }, turn: { name: angles } }. */
+const known = new Map();
+/**
+ * Everything about a piece of art that can vary: { parts: [{ name, maybe }],
+ * any: { name: count }, turn: { name: angles }, inkAt, paints }. `paints` lists the
+ * colours used in each place, and `inkAt` turns that round, to say where each ink is: '' for always, or 'part:lid', 'any:face.1' (the second face), or
+ * 'turn:hand.0', which only show when the art is in that state.
+ */
 export function features(src) {
-  const out = { parts: [], any: {}, turn: {} };
+  if (known.has(src)) return known.get(src);
+  const out = { parts: [], any: {}, turn: {}, inkAt: {}, paints: {} };
+  const add = (o, k, v) => { const l = (o[k] ||= []); if (!l.includes(v)) l.push(v); };
+  const inksIn = (n, places) => { for (const [, c] of n.attrs.matchAll(/\b(?:fill|stroke)="([a-z]+[-+]{0,2})"/g)) if (c !== 'none') for (const p of places) { add(out.paints, p, c); if (/^[a-z][-+]*$/.test(c)) add(out.inkAt, c[0], p); } };
+  const spread = (n) => (n.own === 'part' ? [`part:${n.name}`] : n.own === 'each' ? n.kids.map((_, k) => `part:${n.name}.${k}`) : n.own === 'any' ? n.kids.map((_, k) => `any:${n.name}.${k}`) : n.by.map((_, k) => `turn:${n.name}.${k}`));
+  const where = (n, places) => { const mine = n.own ? spread(n) : places; inksIn(n, mine); n.kids.forEach((c, k) => where(c, n.own === 'each' || n.own === 'any' ? [mine[k]] : mine)); };
+  where(tree(src), ['']);
   const walk = (n) => {
     if (n.own === 'part') out.parts.push({ name: n.name, maybe: n.maybe });
     if (n.own === 'each') n.kids.forEach((_, k) => out.parts.push({ name: `${n.name}.${k}`, each: true }));
@@ -34,16 +46,22 @@ export function features(src) {
     n.kids.forEach(walk);
   };
   walk(tree(src));
+  known.set(src, out);
   return out;
 }
 
-const paint = (attrs, ink) => attrs.replace(/\b(fill|stroke)="([a-z]+)([-+]{0,2})"/g, (all, what, name, step) => {
-  if (name === 'none') return all;
-  const base = name.length === 1 ? ink[name] : name;
-  // A shade of an ink that's already a shade: the art's step wins.
-  const c = colour(step ? base.replace(/[-+]+$/, '') + step : base);
-  return `${what}="${c ? c.hex : '#f0f'}"`;
-});
+/** Does a place from `inkAt` show in this state? */
+export const shows = (place, { off, any, turn }) => { const [what, name] = place.split(':'), dot = name?.lastIndexOf('.'); return !what || (what === 'part' ? !off.includes(name) : (what === 'any' ? any : turn)[name.slice(0, dot)] === +name.slice(dot + 1)); };
+
+const STEPS = ['--', '-', '', '+', '++'];
+/** The colour a drawing means by `a-` or `leaf`, given its inks. The shade of a colour that's already a shade goes one step further. */
+export const named = (paint, ink) => {
+  const [, name, step] = /^([a-z]+)([-+]*)$/.exec(paint);
+  if (name.length > 1) return paint;
+  const [, base, was] = /^([a-z]+)([-+]*)$/.exec(ink[name]);
+  return base + STEPS[Math.min(4, Math.max(0, STEPS.indexOf(step) + STEPS.indexOf(was) - 2))];
+};
+const paint = (attrs, ink) => attrs.replace(/\b(fill|stroke)="([a-z]+[-+]{0,2})"/g, (all, what, name) => (name === 'none' ? all : `${what}="${colour(named(name, ink))?.hex || '#f0f'}"`));
 /** Art as SVG, in a given state: { ink: { a: 'red' }, off: ['handle'], any: { face: 1 }, turn: { hand: 0 } }. */
 export function render(src, state = {}) {
   const { ink = {}, off = [], any = {}, turn = {} } = state;

@@ -1,6 +1,23 @@
 // Made by scripts/art.mjs, not by hand. Lists every pack of art.
+import things_city from './things/city.js';
+import things_dogs from './things/dogs.js';
 import things_examples from './things/examples.js';
+import things_fantasy from './things/fantasy.js';
+import things_faraway from './things/faraway.js';
+import things_food from './things/food.js';
+import things_home from './things/home.js';
+import things_occasions from './things/occasions.js';
+import things_outdoors from './things/outdoors.js';
+import things_sea from './things/sea.js';
+import scenes_city from './scenes/city.js';
 import scenes_examples from './scenes/examples.js';
+import scenes_fantasy from './scenes/fantasy.js';
+import scenes_faraway from './scenes/faraway.js';
+import scenes_food from './scenes/food.js';
+import scenes_home from './scenes/home.js';
+import scenes_occasions from './scenes/occasions.js';
+import scenes_outdoors from './scenes/outdoors.js';
+import scenes_sea from './scenes/sea.js';
 export { MEASURED, EDITIONS } from './measured.js';
-export const THINGS = { ...things_examples };
-export const SCENES = { ...scenes_examples };
+export const THINGS = { ...things_city, ...things_dogs, ...things_examples, ...things_fantasy, ...things_faraway, ...things_food, ...things_home, ...things_occasions, ...things_outdoors, ...things_sea };
+export const SCENES = { ...scenes_city, ...scenes_examples, ...scenes_fantasy, ...scenes_faraway, ...scenes_food, ...scenes_home, ...scenes_occasions, ...scenes_outdoors, ...scenes_sea };

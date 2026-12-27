@@ -1,0 +1,23 @@
+{
+  "name": "Spotty Diff",
+  "short_name": "Spotty Diff",
+  "description": "Spot the difference, spot the dog, and four more ways to play. New pictures every day.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbf4ea",
+  "theme_color": "#fbf4ea",
+  "categories": ["games", "puzzle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Today’s pictures", "url": "./#daily" },
+    { "name": "Carry on", "url": "./#continue" }
+  ]
+}

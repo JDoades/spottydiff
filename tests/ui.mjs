@@ -1,0 +1,192 @@
+// Plays the app as a person would: node tests/ui.mjs [folder for pictures] [groups, separated by commas]
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { TYPES, LEVELS, levelsFor, makePuzzle, dailySpec, goalOf } from '../js/engine.js';
+import { serve, blank } from './serve.mjs';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2]; if (out) mkdirSync(out, { recursive: true });
+const { url, close } = await serve(), browser = await chromium.launch(), phone = { ...devices['iPhone 13'], defaultBrowserType: undefined, deviceScaleFactor: 1, serviceWorkers: 'block' };
+
+/** A fresh phone, with helpers for playing. */
+async function open(name, { hash = '', store = {}, ...opts } = {}) {
+  const ctx = await browser.newContext({ ...phone, ...opts });
+  await ctx.addInitScript((s) => { try { localStorage['spotty:installAsked'] ??= Date.now(); for (const k of Object.keys(s)) localStorage[k] ??= JSON.stringify(s[k]); } catch {} window.shared = []; navigator.share = async (d) => { shared.push(`${d.text} ${d.url || ''}`.trim()); }; }, store);
+  const page = await ctx.newPage(), errors = [];
+  page.setDefaultTimeout(9000);
+  page.on('pageerror', (e) => errors.push(e.stack)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(url + hash);
+  const touch = !!(opts.hasTouch ?? true);
+  const t = {
+    page, ctx, errors, act: (a, more = '') => page.locator(`[data-act=${a}]${more}`),
+    hit: async (a, more = '') => { const l = t.act(a, more).last(); await (touch ? l.tap() : l.click()); },
+    tab: (v) => page.locator(`#tabs [data-v=${v}]`).tap(),
+    read: (k) => page.evaluate((x) => JSON.parse(localStorage[`spotty:${x}`] || 'null'), k),
+    game: async () => (await t.read('games'))?.[0],
+    shot: async (n) => { if (out) await page.screenshot({ path: `${out}/${name}-${n}.png` }); },
+    start: async (type, level) => { await t.hit('type', `[data-v=${type}]`); await t.act('newGame', `[data-d=${level}]`).tap(); await page.locator('#board .pane, #board .odd').first().waitFor(); },
+    /** Taps a place in the picture, given in its own units. */
+    at: async (x, y, pane = 0) => {
+      const type = await page.locator('.game').getAttribute('data-type'), r = await page.locator('.pane').nth(pane).boundingBox(), px = r.x + ((type === 'mirror' && pane ? 400 - x : x) / 400) * r.width, py = r.y + (y / 300) * r.height;
+      const go = () => (touch ? page.touchscreen.tap(px, py) : page.mouse.click(px, py));
+      if (type === 'torch') { await go(); await page.waitForTimeout(30); }
+      await go();
+    },
+    puzzle: async () => { const g = await t.game(); return makePuzzle(g.spec); },
+    /** Finds the nth thing by looking, in whichever picture. */
+    find: async (n, pane = 0) => { const p = await t.puzzle(); if (p.rounds) { await page.locator('.odd.right').waitFor({ state: 'detached' }); await page.locator(`.odd[data-n="${p.rounds[n].at}"]`).tap(); } else { const b = p.changes[n].box; await t.at((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, pane); } },
+    /** Somewhere with nothing to find. */
+    miss: async () => { const p = await t.puzzle(); if (p.rounds) { await page.locator('.odd.right').waitFor({ state: 'detached' }); const { found } = await t.game(); await page.locator(`.odd[data-n="${(p.rounds[found.length].at + 1) % p.rounds[found.length].flips.length}"]`).tap(); return; } for (let x = 20; x < 390; x += 12) for (let y = 20; y < 290; y += 12) if (p.changes.every(({ box: b }) => x < b[0] - 34 || x > b[2] + 34 || y < b[1] - 34 || y > b[3] + 34)) return t.at(x, y); throw new Error('nowhere is empty'); },
+    solve: async (from = 0) => { const n = goalOf(await t.puzzle()); for (let k = from; k < n; k++) { await t.find(k, k % (await page.locator('.pane').count() || 1)); await page.waitForTimeout(20); } },
+    result: async () => { const h = page.locator('.result h2'); await h.waitFor(); return page.locator('.result').innerText(); },
+    close: () => ctx.close(),
+  };
+  return t;
+}
+const step = async (group, what, fn) => { try { await fn(); console.log(`ok   ${group}: ${what}`); } catch (e) { e.message = `${group}: ${what}\n${e.message}`; throw e; } };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const known = { prefs: { taught: true, type: 'classic', key: 'test' } }, taught = { 'spotty:prefs': known.prefs };
+
+const groups = {
+  async first(s, t) {
+    await s('the first tap goes straight into a picture', async () => { await t.shot('home'); await t.hit('tour'); await t.page.locator('.hintbox .say').waitFor(); await t.shot('start'); });
+    await s('taps in either picture count, and a wrong one doesn’t cost anything', async () => { await t.miss(); await t.find(0, 0); await t.find(1, 1); const g = await t.game(); assert.equal(g.found.length, 2); assert.equal(g.misses, 1); assert.equal(await t.page.locator('.pips .got').count(), 2); });
+    await s('finishing shows the emoji and offers today’s picture', async () => { await t.solve(2); const r = await t.result(); assert.match(r, /You found them all/); assert.match(r, /🔴🟢🟢🟢🟢/); await t.page.waitForTimeout(300); await t.shot('result'); await t.hit('shareResult'); const [text] = await t.page.evaluate(() => shared); assert.match(text, /🔴🟢🟢🟢🟢/); });
+    await s('and stays out of the stats', async () => { assert.equal(await t.read('records'), null); await t.hit('daily'); await t.page.locator('#board .pane').first().waitFor(); assert.equal((await t.game()).kind, 'daily'); });
+  },
+  async types(s, t) {
+    for (const [type, level] of [['classic', 'easy'], ['dog', 'easy'], ['mirror', 'medium'], ['memory', 'breezy'], ['torch', 'easy'], ['odd', 'medium']]) await s(`${type}, start to finish, with a wrong tap and a hint`, async () => {
+      await t.start(type, level); await t.page.waitForTimeout(250); await t.shot(type);
+      const n = goalOf(await t.puzzle()), spec = (await t.game()).spec;
+      if (type === 'memory') { assert.equal(await t.page.locator('.art.away').count(), 1); await t.hit('swap'); await t.page.waitForTimeout(700); assert.equal(await t.page.locator('#which').textContent(), 'Back to the first'); }
+      await t.find(0); await t.miss(); assert.equal((await t.game()).misses, 1);
+      await t.page.waitForTimeout(type === 'odd' ? 900 : 50);
+      await t.find(1); await t.page.waitForTimeout(type === 'odd' ? 900 : 50);
+      await t.hit('hint'); await t.page.locator('.hintbox').waitFor(); await t.shot(`${type}-hint`); await t.hit('hintShow'); await t.page.waitForTimeout(2400);
+      const g = await t.game(); assert.equal(g.found.length, 3); assert.equal(g.hints, 1);
+      const left = [...Array(n).keys()].filter((k) => !g.found.some((f) => f.n === k));
+      for (const k of left) { await t.find(k); await t.page.waitForTimeout(type === 'odd' ? 950 : 30); }
+      const r = await t.result(), mark = type === 'dog' ? ['🐶', '🙈', '💡'] : ['🟢', '🔴', '🟡'];
+      const emoji = await t.page.locator('.emoji').textContent(); assert.equal([...emoji.replace(/\s/g, '')].join(''), mark[0] + mark[1] + mark[2] + mark[0].repeat(n - 3)); assert.match(r, /1 wrong tap, 1 hint/);
+      await t.page.waitForTimeout(250); await t.shot(`${type}-result`);
+      await t.hit('shareResult'); const text = await t.page.evaluate(() => shared.at(-1)); assert.ok(text.includes(mark[0])); assert.match(text, new RegExp(`#p=${type}~${level}~${spec.seed}~`)); assert.match(text, /❌ 1 {2}💡 1/);
+      await t.hit('quit'); await t.page.locator('.types').waitFor();
+    });
+    await s('all six are in the stats, and the badge for it is won', async () => { assert.equal((await t.read('records')).length, 6); assert.ok((await t.read('badges')).types); await t.tab('stats'); await t.shot('stats'); assert.equal(await t.page.locator('.badges .got').count(), Object.keys(await t.read('badges')).length); });
+  },
+  async daily(s, t) {
+    await s('today’s picture is the same one for everybody', async () => { await t.hit('playToday'); await t.page.locator('.pane').first().waitFor(); await t.page.waitForTimeout(1700); assert.deepEqual((await t.game()).spec, dailySpec(today(), 'classic', 'breezy')); await t.shot('board'); });
+    await s('finishing it starts a streak and gets the big send-off', async () => { await t.solve(); await t.page.locator('.show').first().waitFor({ state: 'attached' }); await t.result(); await t.page.locator('.rain').waitFor({ state: 'attached' }); await t.page.waitForTimeout(700); await t.shot('result'); await t.hit('shareResult'); const text = await t.page.evaluate(() => shared.at(-1)); assert.match(text, /^Spotty Diff, /); assert.match(text, /🟢🟢🟢🟢🟢/); assert.ok(text.includes(`#daily=${today()}.classic.breezy`)); });
+    await s('more from today, and the day shares as a list', async () => { await t.hit('moreDaily'); await t.page.locator('.boxes .done').waitFor(); await t.hit('typePick', '[data-v=dog]'); await t.hit('playDaily', '[data-d=easy]'); await t.page.locator('.pane').waitFor(); await t.page.waitForTimeout(400); await t.solve(); await t.result(); await t.hit('moreDaily'); await t.shot('page'); await t.hit('shareDay'); const text = await t.page.evaluate(() => shared.at(-1)); assert.match(text, /👀 Side by side, Breezy/); assert.match(text, /🐶 Spot the dog, Easy/); });
+    await s('one from the past can be caught up, without touching the streak', async () => { await t.hit('month', '[data-n="-1"]'); await t.hit('pickDay', ':not(:disabled) >> nth=0'); const k = await t.page.locator('.cal [aria-pressed=true]').getAttribute('data-k'); await t.hit('playDaily', '[data-d=breezy]'); await t.page.locator('.pane').waitFor(); await t.solve(); await t.result(); const d = await t.read('daily'); assert.equal(Object.values(d[k])[0].on, false); assert.equal(Object.values(d[today()])[0].on, true); await t.hit('moreDaily'); assert.equal(await t.page.locator('.figures dd').first().textContent(), '1'); assert.equal(await t.page.locator('.cal .late').count(), 1); });
+    await s('playing one again doesn’t change the result', async () => { await t.tab('daily'); await t.hit('pickDay', '[aria-pressed=true]'); const before = await t.read('daily'); await t.hit('playDaily', '[data-d=breezy]'); await t.solve(); await t.result(); assert.deepEqual(await t.read('daily'), before); });
+  },
+  async links(s, t) {
+    await s('a challenge waits for you, then says who won', async () => {
+      const spec = { type: 'classic', level: 'easy', seed: 'friend', ed: 1, scene: 'park' };
+      const o = await open('links', { hash: '#p=classic~easy~friend~1~park&c=95.1', store: taught });
+      await o.page.locator('#sheet h2', { hasText: 'Can you beat 1:35?' }).waitFor(); await o.shot('challenge'); await o.page.locator('#yes').tap(); assert.deepEqual((await o.game()).spec, spec); assert.ok(await o.page.locator('#clock').isVisible());
+      await o.solve(); assert.match(await o.result(), /You beat 1:35 by/); await o.hit('shareResult'); assert.match(await o.page.evaluate(() => shared[0]), /I beat your 1:35/); assert.equal(await o.read('records'), null); assert.deepEqual(o.errors, []); await o.close();
+    });
+    await s('a shared picture opens as the same picture', async () => { await t.start('mirror', 'easy'); await t.hit('menu'); await t.hit('shareGame'); const link = (await t.page.evaluate(() => shared[0])).match(/#p=\S+/)[0], spec = (await t.game()).spec, o = await open('links', { hash: link }); await o.page.locator('.pane').first().waitFor(); assert.deepEqual((await o.game()).spec, spec); await o.close(); });
+    await s('daily links open that day, and tomorrow’s waits', async () => { const o = await open('links', { hash: '#daily=2026-12-20.torch.hard' }); await o.page.locator('.pane').first().waitFor(); assert.deepEqual((await o.game()).spec, dailySpec('2026-12-20', 'torch', 'hard')); await o.close(); const q = await open('links', { hash: '#daily=2099-01-01.dog.easy' }); await q.page.locator('#toast.on', { hasText: 'hasn’t started' }).waitFor(); await q.close(); });
+    await s('broken links say so, and links from the future ask for an update', async () => { for (const [h, says] of [['#p=classic~easy', 'incomplete'], ['#p=classic~nope~x~1~park', 'incomplete'], ['#p=classic~easy~x~999~park', 'newer version'], ['#m=x~nowhere~1~1', 'incomplete'], ['#m=x~kitchen~1~900', 'incomplete'], ['#p=<b>~~~', 'incomplete']]) { const o = await open('links', { hash: h }); await o.page.locator('#toast.on', { hasText: says }).waitFor(); assert.deepEqual(o.errors, []); await o.close(); } });
+  },
+  async game(s, t) {
+    await s('hints go one step at a time, and the first is free', async () => {
+      await t.start('classic', 'medium'); await t.hit('hint'); await t.page.locator('.over .dim').first().waitFor({ state: 'attached' }); assert.equal((await t.game()).hints, 0); await t.hit('hintSay'); assert.equal((await t.game()).hints, 1);
+      await t.hit('hintClose'); assert.equal(await t.page.locator('.dim').count(), 0); await t.hit('hint'); assert.equal(await t.act('hintSay').count(), 0); await t.hit('hintShow'); const g = await t.game(); assert.equal(g.hints, 1); assert.equal(g.found[0].how, 1); assert.equal(await t.page.locator('.ring.helped').count(), 2);
+    });
+    await s('tapping the spot while a hint is open counts as finding it', async () => { await t.page.waitForTimeout(2500); await t.hit('hint'); const n = (await t.page.evaluate(() => 0), (await t.puzzle()).changes.map((c, k) => ({ k, size: c.size })).sort((a, b) => b.size - a.size))[1].k; await t.find(n); const g = await t.game(); assert.deepEqual(g.found[1], { n, how: 0 }); assert.equal(await t.page.locator('.dim').count(), 0); });
+    await s('zooming moves both pictures together, and taps still land', async () => {
+      const at = () => t.page.locator('.art').evaluateAll((e) => e.map((x) => x.style.transform)); await t.hit('zoomIn'); await t.page.waitForTimeout(400); const [a, b] = await at(); assert.match(a, /scale\(1\.6\)/); assert.equal(a, b);
+      const r = await t.page.locator('.pane').first().boundingBox(), p = await t.puzzle(), g = await t.game(), z = 1.6, cdp = await t.ctx.newCDPSession(t.page), send = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      await send('touchStart', [[cx - 40, cy], [cx + 40, cy]]); for (let k = 1; k <= 5; k++) await send('touchMove', [[cx - 40 - k * 8, cy], [cx + 40 + k * 8, cy]]); await send('touchEnd', []); await t.page.waitForTimeout(100);
+      const scale = +(await at())[0].match(/scale\((.+?)\)/)[1]; assert.ok(Math.abs(scale - z * 2) < 0.05, `${scale}`); assert.equal((await t.game()).misses, g.misses);
+      // The middle is still in the middle. Drag to put something there, then tap it.
+      const n = p.changes.findIndex((c, k) => !g.found.some((f) => f.n === k)), [x0, y0, x1, y1] = p.changes[n].box, tx = (x0 + x1) / 2, ty = (y0 + y1) / 2;
+      let [, vx, vy] = (await at())[0].match(/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/).map(Number); const sx = r.x + vx + (tx / 400) * r.width * scale, sy = r.y + vy + (ty / 300) * r.height * scale;
+      await send('touchStart', [[cx, cy]]); for (let k = 1; k <= 10; k++) await send('touchMove', [[cx + ((cx - sx) * k) / 10, cy + ((cy - sy) * k) / 10]]); await send('touchEnd', []); await t.page.waitForTimeout(80);
+      [, vx, vy] = (await at())[0].match(/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/).map(Number); await t.page.touchscreen.tap(r.x + vx + (tx / 400) * r.width * scale, r.y + vy + (ty / 300) * r.height * scale); await t.page.waitForTimeout(50); assert.ok((await t.game()).found.some((f) => f.n === n)); await t.shot('zoomed');
+    });
+    await s('leaving and coming back carries on', async () => { const g = await t.game(); await t.hit('leave'); await t.shot('home'); await t.page.reload(); await t.hit('resume'); await t.page.locator('.pane').first().waitFor(); assert.equal(await t.page.locator('.pane >> nth=0 >> .ring').count(), g.found.length); });
+    await s('pause hides the pictures', async () => { await t.hit('menu'); await t.hit('menuPause'); assert.ok(await t.page.locator('#cover').isVisible()); assert.equal(await t.page.locator('.pane').first().isVisible(), false); await t.page.locator('#cover').tap(); assert.ok(await t.page.locator('.pane').first().isVisible()); });
+    await s('starting again, and seeing the answers', async () => { await t.hit('menu'); await t.hit('askRestart'); await t.page.locator('#yes').tap(); assert.equal((await t.game()).found.length, 0); await t.hit('menu'); await t.hit('askReveal'); await t.page.locator('#yes').tap(); assert.match(await t.result(), /Here they are/); assert.equal(await t.page.locator('.emoji').count(), 0); await t.hit('quit'); assert.equal(await t.read('records'), null); });
+    await s('a limit on wrong taps, for those who want one', async () => { await t.hit('settings'); await t.hit('pick', '[data-k=limit][data-v="3"]'); await t.hit('toggle', '[data-k=timer]'); await t.hit('closeSheet'); await t.start('classic', 'breezy'); assert.ok(await t.page.locator('#clock').isVisible()); for (let k = 0; k < 3; k++) { await t.miss(); await t.page.waitForTimeout(60); } await t.page.locator('#sheet h2', { hasText: '3 wrong taps' }).waitFor(); await t.act('closeSheet').last().tap(); await t.find(0); assert.equal((await t.game()).found.length, 1); await t.hit('leave'); });
+    await s('several on the go, and a deleted one comes back', async () => { await t.start('dog', 'easy'); await t.hit('leave'); await t.hit('saved'); assert.equal(await t.page.locator('.saved').count(), 2); await t.act('discard').first().tap(); await t.page.locator('#toast.on button').tap(); assert.equal((await t.read('games')).length, 2); await t.hit('closeSheet'); });
+    await s('back steps back, and never leaves mid-game', async () => { await t.start('odd', 'easy'); await t.page.goBack(); await t.page.locator('.types').waitFor(); });
+  },
+  async replay(s, t) {
+    await s('a finished game plays back, stopping where it took longest', async () => {
+      await t.start('classic', 'breezy'); await t.page.evaluate(() => { }); await t.solve(); await t.result(); await t.hit('quit');
+      await t.page.evaluate(() => { const r = JSON.parse(localStorage['spotty:replays']); r[0].log = r[0].log.map((l, k) => [k < 3 ? k * 4 + 2 : 60 + k * 3, ...l.slice(1)]); r[0].t = 76; localStorage['spotty:replays'] = JSON.stringify(r); }); await t.page.reload();
+      await t.tab('stats'); await t.hit('replay'); await t.page.locator('.track').waitFor(); await t.page.locator('#film-say', { hasText: 'This one took you' }).waitFor(); await t.shot('film'); assert.equal(await t.page.locator('.pane >> nth=0 >> .ring').count(), 4);
+      await t.hit('filmPlay'); await t.page.locator('#film-say', { hasText: '5 of 5' }).waitFor(); const b = await t.page.locator('#track').boundingBox(); await t.page.touchscreen.tap(b.x + 2, b.y + b.height / 2); assert.equal(await t.page.locator('.ring').count(), 0); await t.hit('leave'); await t.page.locator('.recent').waitFor();
+    });
+  },
+  async make(s, t) {
+    await s('tapping things changes them, and tapping again changes them back', async () => {
+      await t.hit('make'); await t.page.locator('.making').waitFor(); await t.shot('empty'); assert.ok(await t.act('makeSend').isDisabled());
+      const rings = () => t.page.locator('.ring .line').evaluateAll((e) => e.map((r) => ['cx', 'cy', 'rx', 'ry'].map((a) => +r.getAttribute(a))));
+      for (let y = 30; y < 290; y += 26) for (let x = 25; x < 390; x += 33) { const now = await rings(); if (now.length === 4) break; if (now.some(([cx, cy, rx, ry]) => Math.abs(x - cx) < rx + 6 && Math.abs(y - cy) < ry + 6)) continue; await t.at(x, y); await t.page.waitForTimeout(20); if (await t.page.locator('#sheet:visible').count()) { if (!now.length) await t.shot('ways'); await t.act('makeUse').first().tap(); await t.page.waitForTimeout(20); } }
+      const was = await rings(); assert.equal(was.length, 4); await t.at(was[0][0], was[0][1]); await t.page.waitForTimeout(30); assert.equal((await rings()).length, 3); assert.match(await t.page.locator('#make-say').textContent(), /changes/); await t.shot('changed');
+    });
+    await s('it can be played, sent, and opened by somebody else', async () => {
+      await t.hit('makeSend'); const link = (await t.page.evaluate(() => shared.at(-1))).match(/#m=\S+/)[0]; await t.hit('makeTry'); await t.page.locator('.pane').nth(1).waitFor(); const n = +(await t.page.locator('.pips i').count()); await t.hit('leave');
+      const o = await open('make', { hash: link }); await o.page.locator('#sheet h2', { hasText: 'made this for you' }).waitFor(); await o.shot('link'); await o.page.locator('#yes').tap(); assert.equal(await o.page.locator('.pips i').count(), n); for (let k = 0; k < n; k++) { await o.hit('hint'); await o.hit('hintShow'); await o.page.waitForTimeout(2200); } assert.match(await o.result(), /found them all/); await o.shot('done'); assert.deepEqual(o.errors, []); await o.close();
+    });
+    await s('any scene can be chosen', async () => { await t.hit('make'); await t.hit('makeScene'); await t.page.locator('.scenes').waitFor(); await t.shot('scenes'); await t.act('makeIn', '[data-v=park]').tap(); await t.page.locator('.title span', { hasText: 'Park' }).waitFor(); });
+  },
+  async photo(s, t) {
+    const busy = await t.page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 1600; const x = c.getContext('2d'); for (let k = 0; k < 420; k++) { x.fillStyle = `hsl(${(k * 47) % 360} ${40 + (k % 5) * 12}% ${30 + (k % 7) * 8}%)`; x.beginPath(); const px = (k * 197) % 1200, py = (k * 331) % 1600; if (k % 2) x.arc(px, py, 20 + (k % 9) * 9, 0, 7); else x.rect(px, py, 40 + (k % 8) * 14, 30 + (k % 6) * 18); x.fill(); } return c.toDataURL('image/jpeg', 0.9).split(',')[1]; });
+    const send = async (f) => { const [c] = await Promise.all([t.page.waitForEvent('filechooser'), t.act('photo').last().tap()]); await c.setFiles(f); };
+    await s('makes a puzzle from a photo', async () => { await send({ name: 'a.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(busy, 'base64') }); await t.page.locator('.pane image').nth(1).waitFor({ state: 'attached' }); await t.page.waitForTimeout(400); await t.shot('board'); const n = await t.page.locator('.pips i').count(); assert.ok(n >= 4); for (let k = 0; k < n; k++) { await t.hit('hint'); await t.hit('hintShow'); await t.page.waitForTimeout(2200); } assert.match(await t.result(), /found them all/); await t.shot('done'); });
+    await s('and isn’t kept, or counted', async () => { assert.equal(await t.read('records'), null); assert.ok(!JSON.stringify(await t.page.evaluate(() => ({ ...localStorage }))).includes('data:image')); await t.hit('quit'); });
+    await s('a plain picture is turned down kindly', async () => { await send(blank); await t.page.locator('#sheet h2', { hasText: 'tricky' }).waitFor(); });
+  },
+  async data(s, t) {
+    await s('a backup restores everything', async () => { await t.start('odd', 'breezy'); for (let k = 0; k < 5; k++) { await t.find(k); await t.page.waitForTimeout(900); } await t.result(); await t.hit('quit'); await t.hit('settings'); await t.shot('settings'); const [d] = await Promise.all([t.page.waitForEvent('download'), t.hit('backup')]), path = await d.path(); await t.hit('reset'); await t.page.locator('#yes').tap(); await t.page.waitForTimeout(500); assert.equal(await t.read('records'), null); await t.hit('settings'); const [f] = await Promise.all([t.page.waitForEvent('filechooser'), t.hit('restore')]); await f.setFiles(path); await t.page.waitForTimeout(600); assert.equal((await t.read('records')).length, 1); });
+    await s('every theme and colour applies', async () => { await t.hit('settings'); for (const v of ['day', 'paper', 'night', 'black']) { await t.hit('pick', `[data-k=theme][data-v=${v}]`); assert.equal(await t.page.evaluate(() => document.documentElement.dataset.theme), v); } for (const v of ['coral', 'mint', 'sky', 'lilac']) await t.hit('pick', `[data-k=accent][data-v=${v}]`); await t.hit('pick', '[data-k=theme][data-v=night]'); await t.hit('closeSheet'); await t.shot('night'); await t.start('dog', 'hard'); await t.page.waitForTimeout(200); await t.shot('night-dog'); });
+  },
+  async tips(s, t) {
+    await s('each kind can be practised, and the coach remembers', async () => { await t.tab('tips'); await t.shot('page'); assert.equal(await t.act('practise').count(), 9); await t.hit('practise', '[data-k=turn]'); await t.page.locator('.pane').first().waitFor(); assert.ok((await t.puzzle()).changes.every((c) => c.k === 'turn')); await t.page.waitForTimeout(200); for (let k = 0; k < 2; k++) { await t.hit('hint'); await t.hit('hintShow'); await t.page.waitForTimeout(2300); } await t.hit('leave'); await t.page.locator('h2', { hasText: 'catch you out' }).waitFor(); });
+  },
+  async keys(s) {
+    await s('a whole picture, with only a keyboard', async () => {
+      const t = await open('keys', { store: taught, hasTouch: false, isMobile: false, viewport: { width: 1200, height: 800 } }), { page } = t;
+      await page.locator('[data-act=type][data-v=classic]').focus(); await page.keyboard.press('Enter'); await page.locator('#sheet [data-act=newGame][data-d=breezy]').focus(); await page.keyboard.press('Enter'); await page.locator('.pane').first().waitFor();
+      await page.evaluate(() => document.activeElement?.blur()); let x = 200, y = 150; await page.keyboard.press('ArrowRight');
+      for (const { box: b } of (await t.puzzle()).changes) { const tx = (b[0] + b[2]) / 2, ty = (b[1] + b[3]) / 2; while (Math.abs(tx - x) > 5) { const d = Math.sign(tx - x), far = Math.abs(tx - x) > 32; await page.keyboard.press(`${far ? 'Shift+' : ''}Arrow${d > 0 ? 'Right' : 'Left'}`); x = Math.max(0, Math.min(400, x + d * (far ? 32 : 8))); } while (Math.abs(ty - y) > 5) { const d = Math.sign(ty - y), far = Math.abs(ty - y) > 32; await page.keyboard.press(`${far ? 'Shift+' : ''}Arrow${d > 0 ? 'Down' : 'Up'}`); y = Math.max(0, Math.min(300, y + d * (far ? 32 : 8))); } await page.keyboard.press('Enter'); }
+      await t.shot('desktop'); assert.match(await t.result(), /found them all/); assert.equal((await t.read('records'))[0].m, 0); assert.deepEqual(t.errors, []); await t.close();
+    });
+  },
+  async fits(s) {
+    for (const [w, h] of [[320, 568], [360, 640], [375, 667], [430, 932], [667, 375], [844, 390], [820, 1180], [1180, 820], [1440, 900]]) await s(`everything fits at ${w}×${h}`, async () => {
+      const t = await open('fits', { store: taught, viewport: { width: w, height: h } }), { page } = t;
+      const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      for (const v of ['daily', 'stats', 'tips', 'home']) { await t.tab(v); assert.ok(await wide() <= 0, `${v} is ${await wide()} too wide`); }
+      const check = async (what) => {
+        const bad = await page.evaluate(() => { const out = [], box = (e) => e.getBoundingClientRect(), show = [...document.querySelectorAll('.game .bar button, .game .title, .game .tray button, .pips > *, .pane, .odd, .say, .hint-head p')].filter((e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden'); for (const e of show) { const r = box(e); if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`${e.className || e.dataset.act} is off screen: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); } for (const p of show.filter((e) => e.matches('.pane, .odd'))) for (const e of show.filter((x) => !x.matches('.pane, .odd'))) { const a = box(p), b = box(e); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${e.className || e.dataset.act} is over the picture`); } const name = (e) => e.dataset.act || e.className || e.textContent.slice(0, 20), parts = show.filter((e) => !e.matches('.pane, .odd') && getComputedStyle(e).opacity > 0); parts.forEach((a, k) => parts.slice(k + 1).forEach((b) => { const p = box(a), q = box(b); if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} is over ${name(b)}`); })); return [...new Set(out)]; });
+        assert.deepEqual(bad, [], `${what}`);
+      };
+      for (const { id } of TYPES) {
+        await t.start(id, id === 'odd' ? 'hard' : 'eagle'); await page.waitForTimeout(120); await check(id); await t.shot(`${w}-${id}`);
+        const r = await page.locator('.pane, .odd').first().boundingBox(), least = id === 'odd' ? 44 : ['dog', 'memory'].includes(id) ? Math.min(w - 12, h * 0.95) : w > h ? Math.min(w / 2 - 14, h * 0.75) : w * 0.75; assert.ok(r.width >= least, `${id} is only ${Math.round(r.width)} wide`);
+        await t.hit('hint'); await page.waitForTimeout(60); await check(`${id} with a hint`); if (id === 'classic') await t.shot(`${w}-hint`); await t.hit('hintClose'); await t.hit('leave');
+      }
+      await t.tab('tips'); await t.hit('tour'); await page.waitForTimeout(100); await check('the first picture'); await t.hit('leave'); await t.tab('home'); await t.hit('make'); await page.waitForTimeout(100); await check('making one'); assert.deepEqual(t.errors, []); await t.close();
+    });
+  },
+};
+const only = process.argv[3]?.split(',');
+if (only) for (const n of Object.keys(groups)) if (!only.includes(n)) delete groups[n];
+const queue = Object.entries(groups), failed = [];
+await Promise.all(Array.from({ length: 5 }, async () => { while (queue.length) {
+  const [n, fn] = queue.shift(), t = await open(n, { store: n === 'first' ? {} : taught });
+  try { await fn((what, go) => step(n, what, go), t); assert.deepEqual(t.errors, []); } catch (e) { failed.push(e); if (out) await t.page.screenshot({ path: `${out}/FAILED-${n}.png` }).catch(() => {}); } finally { await t.close(); }
+} }));
+failed.forEach((f) => console.error(f));
+console.log(failed.length ? `${failed.length} group(s) failed` : 'All good.');
+await browser.close(); await close();
+process.exitCode = failed.length ? 1 : 0;
