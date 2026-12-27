@@ -4,7 +4,7 @@ A spot-the-difference game for phones that installs to the home screen and works
 
 ## What's in it
 
-- Six ways to play: Side by side, Spot the dog, Mirror, Memory, Torch and Odd one out. All but the last come in seven levels.
+- Six ways to play: Side by side, Hidden hounds, Mirror, Memory, Torch and Odd one out. All but the last come in seven levels.
 - New pictures every day for every type and level, the same for everybody, with a calendar for catching up, streaks and badges.
 - As many other pictures as you like. Each is put together on the phone from hundreds of drawings, so they don't run out and don't repeat.
 - Hints that start with a free look at the right area. Then it can tell you what kind of thing to look for, or show you.

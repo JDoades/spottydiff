@@ -74,7 +74,7 @@ Each needs a name that's unique within the drawing, and they can't go inside one
 - Side-on or straight-on views, all to roughly the same scale within a kind of place.
 - Things that face one way are best, because then they can be turned round.
 - No letters, numbers, flags, logos or characters that belong to somebody. Pictures get flipped, and words would give it away.
-- **No dogs**, outside the dog pack. In Spot the dog, any dog in a picture has to be one that counts.
+- **No dogs**, outside the dog pack. In Hidden hounds, any dog in a picture has to be one that counts.
 
 `examples.js` in both folders shows how it's done.
 

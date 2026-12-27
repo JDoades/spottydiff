@@ -43,7 +43,7 @@ export const BADGES = [
   { id: 'hundred', name: 'All-seeing', how: 'Finish 100 pictures', ok: (s) => s.n >= 100 },
   { id: 'clean', name: 'Steady hand', how: 'Finish Medium or harder with no wrong taps or hints', ok: (s) => s.last.clean && s.rank >= 2 },
   { id: 'fast', name: 'In a blink', how: 'Finish a Side by side in under a minute, no hints', ok: (s) => s.last.v === 'classic' && s.last.t < 60 && !s.last.h },
-  { id: 'dog', name: 'Good dog', how: 'Finish a Spot the dog', ok: (s) => s.last.v === 'dog' },
+  { id: 'dog', name: 'Good dog', how: 'Finish a Hidden hounds', ok: (s) => s.last.v === 'dog' },
   { id: 'pack', name: 'Pack leader', how: 'Find 100 dogs', ok: (s) => s.dogs >= 100 },
   { id: 'torch', name: 'Night owl', how: 'Finish a Torch on Tricky or harder', ok: (s) => s.last.v === 'torch' && s.rank >= 3 },
   { id: 'mirror', name: 'Through the glass', how: 'Finish a Mirror with no hints', ok: (s) => s.last.v === 'mirror' && !s.last.h },

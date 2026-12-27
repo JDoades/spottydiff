@@ -21,7 +21,7 @@ const rankOf = (id) => LEVELS.findIndex((l) => l.id === id);
 export const levelById = (id) => LEVELS[rankOf(id)];
 export const TYPES = [
   { id: 'classic', name: 'Side by side', blurb: 'Two pictures. Spot what’s different.' },
-  { id: 'dog', name: 'Spot the dog', blurb: 'One busy picture, with dogs hiding in it.',
+  { id: 'dog', name: 'Hidden hounds', blurb: 'One busy picture, with dogs hiding in it.',
     blurbs: ['Three dogs, not hiding very hard.', 'Dogs behind things.', 'They’re getting better at it.', 'Watch out for lookalikes.', 'Smaller dogs, bigger crowds.', 'Mostly ears and noses.', 'Eight dogs who don’t want finding.'] },
   { id: 'mirror', name: 'Mirror', blurb: 'The second picture is flipped, left to right.' },
   { id: 'memory', name: 'Memory', blurb: 'One picture at a time. Swap between them as often as you like.' },
@@ -419,7 +419,7 @@ function makeRounds(rng, level, ed) {
   return out;
 }
 
-// ----------------------------------------------------------- spot the dog
+// ----------------------------------------------------------- hidden hounds
 
 const HUNT = {
   breezy: { n: 3, busy: 0.3, scale: 1.05, show: [0.8, 1], decoys: 0 },

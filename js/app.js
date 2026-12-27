@@ -317,7 +317,7 @@ function viewTips() {
     <li>Pinch to zoom in, and both pictures move together.</li>
     <li>Cross your eyes slightly so the two pictures slide into one. Whatever’s different seems to shimmer.</li>
     <li>The first <strong>Hint</strong> only shows you where to look, and it’s free.</li>
-    <li>In <strong>Spot the dog</strong>, look for ears and noses sticking out from behind things. Cats and foxes don’t count.</li>
+    <li>In <strong>Hidden hounds</strong>, look for ears and noses sticking out from behind things. Cats and foxes don’t count.</li>
     <li>With a keyboard: arrows to move, Enter to tap, + and − to zoom, H for a hint, S to swap pictures.</li></ul>
   <button class="btn wide" data-act="tour">Play the first picture again</button>`;
 }

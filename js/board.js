@@ -7,7 +7,7 @@ const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
 const swallow = () => { addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => removeEventListener('click', eat, true), 400); };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const image = (src) => `<image href="${src}" width="${W}" height="${H}" preserveAspectRatio="none"/>`;
-/** A puzzle's pictures as SVG markup: two of them, or just one for Spot the dog. */
+/** A puzzle's pictures as SVG markup: two of them, or just one for Hidden hounds. */
 export const picturesOf = (puzzle) => (puzzle.images ? puzzle.images.map(image) : puzzle.type === 'dog' ? [sideSVG(side(puzzle, -1))] : [0, 1].map((n) => sideSVG(side(puzzle, n))));
 
 const oval = (b, pad = 5) => ({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, rx: Math.max(13, (b[2] - b[0]) / 2 + pad), ry: Math.max(13, (b[3] - b[1]) / 2 + pad) });

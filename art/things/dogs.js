@@ -1,4 +1,4 @@
-// The stars of Spot the dog, and the animals that look a bit like them.
+// The stars of Hidden hounds, and the animals that look a bit like them.
 export default {
   dachshund: {
     on: 'floor ground', of: 'dog anywhere', size: [62, 36], face: [35, 1, 27, 22], ink: { a: 'brown caramel ink orange', c: 'red teal yellow blue pink' },
