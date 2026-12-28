@@ -24,7 +24,9 @@ async function open(name, { hash = '', store = {}, ...opts } = {}) {
     read: (k) => page.evaluate((x) => JSON.parse(localStorage[`spotty:${x}`] || 'null'), k),
     game: async () => (await t.read('games'))?.[0],
     shot: async (n) => { if (out) await page.screenshot({ path: `${out}/${name}-${n}.png` }); },
-    start: async (type, level) => { await t.hit('type', `[data-v=${type}]`); await t.act('newGame', `[data-d=${level}]`).tap(); await page.locator('#board .pane, #board .odd').first().waitFor(); },
+    pick: async (type, level) => { await t.hit('type', `[data-v=${type}]`); await t.act('newGame', `[data-d=${level}]`).tap(); await page.locator('#board .pane, #board .odd').first().waitFor(); return t.game(); },
+    /** An ordinary game. The first of its kind each day is the daily, so leave that and go again. */
+    start: async (type, level) => { while ((await t.pick(type, level)).kind !== 'normal') await t.hit('leave'); },
     /** Taps a place in the picture, given in its own units. */
     at: async (x, y, pane = 0) => {
       const type = await page.locator('.game').getAttribute('data-type'), r = await page.locator('.pane').nth(pane).boundingBox(), px = r.x + ((type === 'mirror' && pane ? 400 - x : x) / 400) * r.width, py = r.y + (y / 300) * r.height;
@@ -79,7 +81,53 @@ const groups = {
     await s('finishing it starts a streak and gets the big send-off', async () => { await t.solve(); await t.page.locator('.show').first().waitFor({ state: 'attached' }); await t.result(); await t.page.locator('.rain').waitFor({ state: 'attached' }); await t.page.waitForTimeout(700); await t.shot('result'); await t.hit('shareResult'); const text = await t.page.evaluate(() => shared.at(-1)); assert.match(text, /^Spotty Diff, /); assert.match(text, /🟢🟢🟢🟢🟢/); assert.ok(text.includes(`#daily=${today()}.classic.breezy`)); });
     await s('more from today, and the day shares as a list', async () => { await t.hit('moreDaily'); await t.page.locator('.boxes .done').waitFor(); await t.hit('typePick', '[data-v=dog]'); await t.hit('playDaily', '[data-d=easy]'); await t.page.locator('.pane').waitFor(); await t.page.waitForTimeout(400); await t.solve(); await t.result(); await t.hit('moreDaily'); await t.shot('page'); await t.hit('shareDay'); const text = await t.page.evaluate(() => shared.at(-1)); assert.match(text, /👀 Side by side, Breezy/); assert.match(text, /🐶 Hidden hounds, Easy/); });
     await s('one from the past can be caught up, without touching the streak', async () => { await t.hit('month', '[data-n="-1"]'); await t.hit('pickDay', ':not(:disabled) >> nth=0'); const k = await t.page.locator('.cal [aria-pressed=true]').getAttribute('data-k'); await t.hit('playDaily', '[data-d=breezy]'); await t.page.locator('.pane').waitFor(); await t.solve(); await t.result(); const d = await t.read('daily'); assert.equal(Object.values(d[k])[0].on, false); assert.equal(Object.values(d[today()])[0].on, true); await t.hit('moreDaily'); assert.equal(await t.page.locator('.figures dd').first().textContent(), '1'); assert.equal(await t.page.locator('.cal .late').count(), 1); });
-    await s('playing one again doesn’t change the result', async () => { await t.tab('daily'); await t.hit('pickDay', '[aria-pressed=true]'); const before = await t.read('daily'); await t.hit('playDaily', '[data-d=breezy]'); await t.solve(); await t.result(); assert.deepEqual(await t.read('daily'), before); });
+    await s('playing one again doesn’t change the result', async () => { await t.tab('daily'); await t.hit('pickDay', '[aria-pressed=true]'); const before = await t.read('daily'); await t.hit('playDaily', '[data-d=breezy]'); await t.hit('againDaily'); await t.page.locator('.pane').first().waitFor(); await t.solve(); await t.result(); assert.deepEqual(await t.read('daily'), before); });
+  },
+  async firsts(s) {
+    const t = await open('firsts', { store: taught }), tags = () => t.page.locator('#sheet .tag').count(), sheet = async (v) => { await t.hit('type', `[data-v=${v}]`); await t.page.locator('#sheet .boxes').first().waitFor(); };
+    await s('the first go at each level is its daily, and the next is an ordinary one', async () => {
+      await sheet('classic'); assert.equal(await tags(), 7); assert.equal(await t.page.locator('#sheet .boxes').count(), 1); await t.page.waitForTimeout(300); await t.shot('sheet'); await t.hit('closeSheet');
+      const a = await t.pick('classic', 'easy'); assert.equal(a.kind, 'daily'); assert.deepEqual(a.spec, dailySpec(today(), 'classic', 'easy')); await t.hit('leave');
+      const b = await t.pick('classic', 'easy'); assert.equal(b.kind, 'normal'); assert.notEqual(b.spec.seed, a.spec.seed); await t.hit('leave');
+      await sheet('classic'); assert.equal(await tags(), 6); assert.equal(await t.page.locator('#sheet .boxes').count(), 2); await t.page.waitForTimeout(300); await t.shot('started'); await t.hit('closeSheet');
+      assert.equal((await t.pick('dog', 'easy')).kind, 'daily'); await t.hit('leave'); assert.equal((await t.pick('odd', 'easy')).kind, 'daily'); await t.hit('leave');
+    });
+    await s('finishing it counts, another is an ordinary one, and it still holds after a reload', async () => {
+      assert.equal((await t.pick('classic', 'breezy')).kind, 'daily'); await t.solve(); await t.result(); await t.hit('quit'); assert.equal(await t.page.locator('.flame').textContent(), '1'); await t.page.reload();
+      assert.equal((await t.pick('classic', 'breezy')).kind, 'normal'); await t.solve(); await t.result(); await t.hit('again'); await t.page.locator('.pane').first().waitFor(); assert.equal((await t.game()).kind, 'normal'); await t.hit('leave');
+    });
+    assert.deepEqual(t.errors, []); await t.close();
+  },
+  async reopen(s) {
+    const t = await open('reopen', { store: taught }), result = t.page.locator('#sheet .result'), last = () => t.page.evaluate(() => shared.at(-1)); let text, rows;
+    await s('a free look turns blue in the result, and isn’t counted as a hint', async () => {
+      await t.hit('playToday'); await t.page.locator('.pane').first().waitFor(); await t.page.waitForTimeout(1700); await t.hit('hint'); const { looked } = await t.game(); assert.equal(looked.length, 1); await t.hit('hintClose'); await t.solve(); assert.match(await t.result(), /No wrong taps, no hints, 1 free look\./);
+      rows = await t.page.locator('.emoji').textContent(); assert.equal([...rows].filter((c) => c === '🔵').length, 1); assert.equal([...rows].filter((c) => c === '🟢').length, 4); await t.page.waitForTimeout(700); await t.shot('blue'); await t.hit('shareResult'); text = await last(); assert.match(text, /🔵 1 free look, no wrong taps, no hints/); assert.doesNotMatch(text, /✨/); await t.hit('quit');
+    });
+    await s('a finished daily opens its result again, from the game’s page, the Daily tab and a link', async () => {
+      const same = async () => { await result.waitFor(); assert.equal(await t.page.locator('.emoji').textContent(), rows); await t.hit('shareDaily'); assert.equal(await last(), text); assert.equal(await t.read('games').then((g) => g?.length || 0), 0, 'nothing was started again'); };
+      await t.hit('type', '[data-v=classic]'); await t.hit('shareDay'); assert.equal(await last(), text); await t.hit('playDaily', '[data-d=breezy]'); await same(); await t.page.waitForTimeout(500); await t.shot('again'); await t.hit('closeSheet');
+      await t.tab('daily'); await t.hit('playDaily', '[data-d=breezy]'); await same(); await t.hit('closeSheet'); assert.equal(await t.page.locator('.cal').count(), 1);
+      const o = await open('reopen-link', { store: { ...taught, 'spotty:daily': await t.read('daily') }, hash: `#daily=${today()}.classic.breezy` }); await o.page.locator('#sheet .result').waitFor(); assert.equal(await o.page.locator('.emoji').textContent(), rows); assert.equal(await o.act('replayDaily').count(), 0); assert.deepEqual(o.errors, []); await o.close();
+    });
+    await s('watching it back returns to the result', async () => { for (const back of [() => t.hit('leave'), () => t.page.goBack()]) { await t.hit('playDaily', '[data-d=breezy]'); await t.hit('replayDaily'); await t.page.locator('#film-say').waitFor(); await back(); await result.waitFor(); assert.equal(await t.page.locator('.emoji').textContent(), rows); await t.hit('closeSheet'); assert.equal(await t.page.locator('.cal').count(), 1); } });
+    await s('Stats shares it too, and an ordinary one with its picture to try', async () => {
+      await t.tab('stats'); await t.hit('shareRecord'); assert.equal(await last(), text); await t.tab('home'); await t.start('classic', 'easy'); await t.miss(); await t.solve(); await t.result(); await t.hit('shareResult'); const plain = await last(); await t.hit('quit'); await t.tab('stats'); await t.act('shareRecord').first().tap(); assert.equal(await last(), plain); assert.match(plain, /#p=classic~easy~/); assert.match(plain, /🔴/);
+      const [a, b] = await Promise.all(['replay', 'shareRecord'].map((x) => t.page.locator(`.recent [data-act=${x}]`).first().boundingBox())); assert.ok(a.x + a.width <= b.x + 0.5 && a.width >= 40 && b.width >= 40, 'room for a thumb'); await t.page.locator('.recent').scrollIntoViewIfNeeded(); await t.shot('stats');
+    });
+    await s('results from before all this still open and share', async () => {
+      const k = '2026-12-27', o = await open('reopen-old', { hash: `#daily=${k}.dog.hard`, store: { ...taught, 'spotty:daily': { [k]: { 'dog:hard': { t: 754, on: true } } }, 'spotty:records': [{ id: 'old', d: 'hard', v: 'classic', t: 300, m: 1, h: 1, at: Date.now() }] } });
+      await o.page.locator('#sheet .result').waitFor(); assert.match(await o.page.locator('.result').textContent(), /12:34No wrong taps, no hints\./); assert.equal(await o.page.locator('.emoji').count(), 0); await o.hit('shareDaily'); await o.hit('closeSheet'); await o.tab('stats'); await o.hit('shareRecord'); for (const x of await o.page.evaluate(() => shared)) assert.doesNotMatch(x, /undefined|NaN|Can you/); assert.deepEqual(o.errors, []); await o.close();
+    });
+    assert.deepEqual(t.errors, []); await t.close();
+  },
+  async about(s) {
+    const t = await open('about', { store: taught, serviceWorkers: 'allow' }), mode = () => t.page.locator('#mode').innerText(), look = async () => { await t.hit('about'); await t.page.locator('#mode li').nth(1).waitFor(); };
+    await s('the name says whether it’s the app or a web page, and if it works offline', async () => {
+      await look(); await t.page.locator('#mode', { hasText: 'Works offline for now' }).waitFor({ timeout: 20000 }); assert.match(await mode(), /^Web page/); await t.page.waitForTimeout(300); await t.shot('web'); await t.page.locator('#sheet [data-act=install]').tap(); await t.page.locator('#sheet[data-kind=install]').waitFor(); await t.hit('closeSheet');
+      const app = () => t.page.evaluate(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true })); await app(); await look(); assert.match(await mode(), /^Installed app/); assert.match(await mode(), /Works offline(?! for now)/); assert.equal(await t.page.locator('#sheet [data-act=install]').count(), 0); await t.shot('app'); await t.hit('closeSheet');
+      await t.page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); }); await look(); assert.match(await mode(), /Not ready for offline yet/); assert.deepEqual(t.errors, []); await t.close();
+    });
   },
   async links(s, t) {
     await s('a challenge waits for you, then says who won', async () => {
@@ -114,7 +162,7 @@ const groups = {
     await s('pause hides the pictures', async () => { await t.hit('menu'); await t.hit('menuPause'); assert.ok(await t.page.locator('#cover').isVisible()); assert.equal(await t.page.locator('.pane').first().isVisible(), false); await t.page.locator('#cover').tap(); assert.ok(await t.page.locator('.pane').first().isVisible()); });
     await s('starting again, and seeing the answers', async () => { await t.hit('menu'); await t.hit('askRestart'); await t.page.locator('#yes').tap(); assert.equal((await t.game()).found.length, 0); await t.hit('menu'); await t.hit('askReveal'); await t.page.locator('#yes').tap(); assert.match(await t.result(), /Here they are/); assert.equal(await t.page.locator('.emoji').count(), 0); await t.hit('quit'); assert.equal(await t.read('records'), null); });
     await s('a limit on wrong taps, for those who want one', async () => { await t.hit('settings'); await t.hit('pick', '[data-k=limit][data-v="3"]'); await t.hit('toggle', '[data-k=timer]'); await t.hit('closeSheet'); await t.start('classic', 'breezy'); assert.ok(await t.page.locator('#clock').isVisible()); for (let k = 0; k < 3; k++) { await t.miss(); await t.page.waitForTimeout(60); } await t.page.locator('#sheet h2', { hasText: '3 wrong taps' }).waitFor(); await t.act('closeSheet').last().tap(); await t.find(0); assert.equal((await t.game()).found.length, 1); await t.hit('leave'); });
-    await s('several on the go, and a deleted one comes back', async () => { await t.start('dog', 'easy'); await t.hit('leave'); await t.hit('saved'); assert.equal(await t.page.locator('.saved').count(), 2); await t.act('discard').first().tap(); await t.page.locator('#toast.on button').tap(); assert.equal((await t.read('games')).length, 2); await t.hit('closeSheet'); });
+    await s('several on the go, and a deleted one comes back', async () => { await t.start('dog', 'easy'); await t.hit('leave'); const n = (await t.read('games')).length; assert.ok(n >= 2); await t.hit('saved'); assert.equal(await t.page.locator('.saved').count(), n); await t.act('discard').first().tap(); await t.page.locator('#toast.on button').tap(); assert.equal((await t.read('games')).length, n); await t.hit('closeSheet'); });
     await s('back steps back, and never leaves mid-game', async () => { await t.start('odd', 'easy'); await t.page.goBack(); await t.page.locator('.types').waitFor(); });
   },
   async replay(s, t) {

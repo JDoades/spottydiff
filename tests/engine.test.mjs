@@ -103,6 +103,7 @@ test('the art is measured, listed for offline use, and in date order', () => {
 test('the coach notices long looks, slips and habits', () => {
   const log = [[4, 'f', 0, 0], [9, 'm', 5, 5], [12, 'f', 1, 0], [80, 'f', 2, 1], [84, 'f', 3, 0]];
   assert.deepEqual(marksOf(log), [0, 2, 1, 0]);
+  assert.deepEqual(marksOf([[1, 'f', 0, 0, 1], [2, 'm', 5, 5], [3, 'f', 1, 0, 1], [4, 'f', 2, 1]]), [3, 2, 1]);
   assert.deepEqual(stuckMoments(log).map((s) => [s.wait, s.change, s.hinted]), [[68, 2, true]]);
   const c = {}; asked(c, 'part'); assert.deepEqual(weakest(c), []); asked(c, 'part'); assert.equal(weakest(c)[0].kind, 'part');
   for (let k = 0; k < 3; k++) found(c, 'part'); assert.deepEqual(weakest(c), []);

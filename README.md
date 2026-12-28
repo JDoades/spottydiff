@@ -5,10 +5,10 @@ A spot-the-difference game for phones that installs to the home screen and works
 ## What's in it
 
 - Six ways to play: Side by side, Hidden hounds, Mirror, Memory, Torch and Odd one out. All but the last come in seven levels.
-- New pictures every day for every type and level, the same for everybody, with a calendar for catching up, streaks and badges.
+- New pictures every day for every type and level, the same for everybody, with a calendar for catching up, streaks and badges. The first go at each one every day is its daily.
 - As many other pictures as you like. Each is put together on the phone from hundreds of drawings, so they don't run out and don't repeat.
 - Hints that start with a free look at the right area. Then it can tell you what kind of thing to look for, or show you.
-- Emoji results at the end of every game, and links that challenge a friend to beat your time.
+- Emoji results at the end of every game and in Stats, and links that challenge a friend to beat your time.
 - A puzzle made from your own photo, which never leaves the phone, and pictures you change yourself and send to somebody.
 - A replay of each finished game that stops where you looked longest, tips, and practice at the kinds of change that catch you out.
 

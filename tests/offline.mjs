@@ -35,6 +35,8 @@ try {
   assert.ok(await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('16px "Atkinson Next"') && [...document.fonts].some((x) => x.status === 'loaded'); }));
   await page.goto('about:blank'); await page.goto(`${url}#daily`); await page.locator('.boxes').waitFor();
   console.log('ok   opens again from a link, font loaded');
+  await page.locator('#tabs [data-v=home]').tap(); await act('about').tap(); await page.locator('#mode .ok', { hasText: 'Works offline' }).waitFor();
+  console.log('ok   and says it works offline');
   assert.deepEqual(problems, []); assert.deepEqual(outside, []);
   console.log('Fully offline.');
 } catch (e) { console.error(e); process.exitCode = 1; } finally { await browser.close(); }

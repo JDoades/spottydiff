@@ -22,10 +22,12 @@ export function stuckMoments(log, count = 3) {
   const usual = gaps.map((g) => g.wait).sort((a, b) => a - b)[gaps.length >> 1];
   return gaps.filter((g) => g.wait >= 15 && g.wait >= usual * 2.2).sort((a, b) => b.wait - a.wait).slice(0, count).sort((a, b) => a.at - b.at).map((g) => ({ ...g, wait: Math.floor(g.wait) }));
 }
-/** How each find went, in the order they were made: 0 straight off, 1 with a hint, 2 after a wrong tap. */
+/** How each find went, in the order they were made: 0 straight off, 1 with a hint, 2 after a wrong tap, 3 after a free look. */
 export function marksOf(log) {
   const out = [];
   let slip = false;
-  for (const [, what, , how] of log) { if (what === 'm') slip = true; else if (what === 'f') { out.push(how === 1 ? 1 : slip ? 2 : 0); slip = false; } }
+  for (const [, what, , how, looked] of log) { if (what === 'm') slip = true; else if (what === 'f') { out.push(how === 1 ? 1 : slip ? 2 : looked ? 3 : 0); slip = false; } }
   return out;
 }
+/** How many were found after a free look at the right area, and nothing more. */
+export const looksOf = (log) => log.filter((l) => l[1] === 'f' && l[4]).length;
