@@ -1,8 +1,8 @@
 // VERSION is stamped by scripts/stamp.mjs from the contents of every cached file.
-const VERSION = 'ee9015145b55';
+const VERSION = '7a842f794c1f';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'fonts/atkinson-next.woff2',
   'js/app.js', 'js/engine.js', 'js/draw.js', 'js/palette.js', 'js/board.js', 'js/store.js', 'js/content.js', 'js/version.js',
-  'js/coach.js', 'js/effects.js', 'js/photo.js', 'js/rewards.js', 'js/boss.js', 'js/review.js',
+  'js/coach.js', 'js/effects.js', 'js/photo.js', 'js/rewards.js', 'js/boss.js', 'js/review.js', 'js/merge.js',
   // art
   'art/things/city.js', 'art/things/dogs.js', 'art/things/examples.js', 'art/things/fantasy.js', 'art/things/faraway.js', 'art/things/food.js', 'art/things/home.js', 'art/things/occasions.js', 'art/things/outdoors.js', 'art/things/sea.js',
   'art/scenes/city.js', 'art/scenes/examples.js', 'art/scenes/fantasy.js', 'art/scenes/faraway.js', 'art/scenes/food.js', 'art/scenes/home.js', 'art/scenes/occasions.js', 'art/scenes/outdoors.js', 'art/scenes/sea.js',

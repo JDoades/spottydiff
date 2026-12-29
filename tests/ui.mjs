@@ -10,13 +10,17 @@ const out = process.argv[2]; if (out) mkdirSync(out, { recursive: true });
 const { url, close } = await serve(), browser = await chromium.launch(), phone = { ...devices['iPhone 13'], defaultBrowserType: undefined, deviceScaleFactor: 1, serviceWorkers: 'block' };
 
 /** A fresh phone, with helpers for playing. */
-async function open(name, { hash = '', store = {}, ...opts } = {}) {
+async function open(name, { hash = '', store = {}, ask, clip, app, ...opts } = {}) {
   const ctx = await browser.newContext({ ...phone, ...opts });
   await ctx.addInitScript((s) => { try { localStorage['spotty:installAsked'] ??= Date.now(); for (const k of Object.keys(s)) localStorage[k] ??= JSON.stringify(s[k]); } catch {} window.shared = []; navigator.share = async (d) => { shared.push(`${d.text} ${d.url || ''}`.trim()); }; }, store);
+  if (clip) { await ctx.exposeFunction('clipGet', () => clip.text); await ctx.exposeFunction('clipSet', (x) => { clip.text = x; }); await ctx.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { readText: () => window.clipGet(), writeText: (x) => window.clipSet(x) } })); }
+  if (app) await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   const page = await ctx.newPage(), errors = [];
   page.setDefaultTimeout(9000);
   page.on('pageerror', (e) => errors.push(e.stack)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(url + hash);
+  // Links ask an iPhone's browser where to play. Only one group is about that.
+  if (!ask && /^#(boss$|(p|m|daily|boss)=)/.test(hash)) await page.locator('#play-here').tap();
   const touch = !!(opts.hasTouch ?? true);
   const t = {
     page, ctx, errors, act: (a, more = '') => page.locator(`[data-act=${a}]${more}`),
@@ -182,6 +186,40 @@ const groups = {
       await t.page.reload(); await t.act('resume', `[data-id="${id}"]`).first().tap(); await t.page.locator('.pane').first().waitFor(); await t.solve(3); assert.match(await t.result(), /Your longest look\nOne of them took you 1:05/); await t.page.waitForTimeout(400); await t.shot('card');
       await t.hit('seeStuck'); await t.page.locator('#film-say', { hasText: 'This one took you 1:05' }).waitFor(); await t.hit('leave'); await t.page.locator('.stuck').waitFor(); await t.page.locator('.stuck [data-act=practise]').tap(); await t.page.locator('.pane').first().waitFor(); assert.equal((await t.game()).kind, 'practice'); assert.deepEqual(t.errors, []); await t.close();
     });
+  },
+  // The browser and the app are two phones' worth of storage, with one clipboard between them.
+  async handoff(s) {
+    const clip = { text: '' }, says = (t, x) => t.page.locator('#toast.on', { hasText: x }).waitFor(), D = '#daily=2026-12-20.torch.hard', web = await open('handoff-web', { store: taught, hash: D, ask: 1, clip }), app = await open('handoff-app', { app: 1, clip });
+    const wide = (t) => t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    await s('a link in the browser asks where to play, and the app opens the copy', async () => {
+      await web.page.locator('#to-app').waitFor(); assert.equal(await web.page.locator('.pane').count(), 0); await web.page.waitForTimeout(300); await web.shot('ask'); await web.page.locator('#to-app').tap(); await web.page.locator('#sheet h2', { hasText: 'Link copied' }).waitFor(); assert.equal(clip.text, `${url}${D}`); await web.page.waitForTimeout(300); await web.shot('copied'); await web.hit('closeSheet');
+      await app.act('openCopied').scrollIntoViewIfNeeded(); await app.shot('new'); clip.text = `Spotty Diff 🟢🟢\n${clip.text}`; await app.hit('openCopied'); await app.page.locator('.pane').first().waitFor(); assert.deepEqual((await app.game()).spec, dailySpec('2026-12-20', 'torch', 'hard')); await app.hit('leave');
+    });
+    await s('made pictures ask too, plain shortcuts don’t, and the last choice comes first', async () => {
+      const go = async (h) => { await web.page.goto('about:blank'); await web.page.goto(url + h); };
+      await go('#m=x1~kitchen~1~0.5.9'); assert.equal(await web.page.locator('#sheet .btn').first().getAttribute('id'), 'to-app'); await web.page.locator('#play-here').tap(); await web.page.locator('#yes').waitFor(); await web.hit('closeSheet'); await go('#daily'); await web.page.locator('body[data-view=daily]').waitFor(); assert.equal(await web.page.locator('#play-here').count(), 0); await web.tab('home');
+    });
+    await s('anything else on the clipboard is explained', async () => {
+      for (const x of ['', 'milk, eggs', 'https://example.com/#p=1', '{"app":"9x9","data":{}}']) { clip.text = x; await app.hit('openCopied'); await says(app, 'Copy a Spotty Diff link first'); assert.equal(await app.page.locator('.pane').count(), 0); }
+      await app.page.evaluate(() => { navigator.clipboard.readText = () => Promise.reject(new Error('no')); }); await app.hit('openCopied'); await says(app, 'tap Paste if it asks'); await app.page.reload();
+    });
+    let half;
+    await s('scores add up, both ways, and never twice', async () => {
+      await web.start('dog', 'easy'); await web.solve(); await web.result(); await web.hit('quit'); await web.start('mirror', 'easy'); half = await web.game(); await web.find(0); await web.find(1); await web.hit('leave');
+      await app.start('memory', 'easy'); await app.solve(); await app.result(); await app.hit('quit');
+      await web.hit('settings'); await web.hit('copyScores'); await says(web, 'Scores copied'); await web.act('copyScores').scrollIntoViewIfNeeded(); await web.shot('settings'); await web.hit('closeSheet');
+      await app.hit('settings'); await app.hit('pasteScores'); await says(app, 'Added 1 result'); await app.shot('added'); assert.deepEqual((await app.read('records')).map((r) => r.v).sort(), ['dog', 'memory']); const got = (await app.read('games')).find((x) => x.id === half.id); assert.equal(got.found.length, 2); assert.deepEqual(got.spec, half.spec);
+      await app.hit('settings'); await app.hit('pasteScores'); await says(app, 'already here'); assert.equal((await app.read('records')).length, 2);
+      await app.hit('settings'); await app.hit('copyScores'); await web.hit('settings'); await web.hit('pasteScores'); await says(web, 'Added 1 result'); assert.equal((await web.read('records')).length, 2);
+      await app.page.reload(); await app.tab('stats'); await app.tab('home'); await app.hit('resume', `[data-id="${(await app.game()).id}"]`); await app.page.locator('.pane').first().waitFor(); await app.hit('leave');
+    });
+    await s('a brand new app offers to bring them, and fits a small screen', async () => {
+      const n = await open('handoff-small', { app: 1, clip, viewport: { width: 320, height: 568 } }); await n.act('bring').scrollIntoViewIfNeeded(); await n.shot('home'); assert.ok(await wide(n)); await n.hit('bring'); await n.page.waitForTimeout(300); await n.shot('bring'); assert.ok(await wide(n)); await n.hit('pasteScores'); await says(n, 'Added 2 results'); assert.equal(await n.act('bring').count(), 0); assert.deepEqual(n.errors, []); await n.close();
+    });
+    await s('it can go in during a game without disturbing it', async () => {
+      await app.start('classic', 'medium'); await app.find(0); const was = await app.game(); await app.hit('menu'); await app.hit('settings'); await app.hit('pasteScores'); await says(app, 'already here'); const now = (await app.read('games')).filter((x) => x.id === was.id); assert.equal(now.length, 1); assert.deepEqual(now[0].found, was.found); await app.solve(1); await app.result(); assert.equal((await app.read('records')).length, 3);
+    });
+    for (const x of [web, app]) { assert.deepEqual(x.errors, []); await x.close(); }
   },
   // Shares something, then opens the link on a different phone, as a friend would.
   async shares(s) {

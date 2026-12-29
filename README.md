@@ -45,6 +45,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/review.js` | The year in review, and its picture |
 | `js/effects.js` | Animations. Dailies get the big ones, other games stay quiet |
 | `js/store.js` | Saving and backups |
+| `js/merge.js` | Adds scores copied from another copy of the app to this one's |
 | `js/content.js` | Icons, tips, badges |
 | `js/version.js` | Version number and what's new |
 | `scripts/art.mjs` | Checks and measures the art |
