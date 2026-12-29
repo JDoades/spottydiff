@@ -146,7 +146,7 @@ const groups = {
       await t.page.waitForTimeout(300); await t.shot('home'); await t.hit('boss'); await t.page.locator('.pane').first().waitFor(); const g = await t.game(); assert.equal(g.kind, 'boss'); assert.deepEqual(g.spec, b.spec); await t.page.waitForTimeout(1800);
       await t.find(0); assert.match(await t.page.locator('#race').getAttribute('aria-label'), /health left/); await t.shot('health'); await t.hit('leave'); assert.match(await t.act('boss').innerText(), /% health left/); await t.hit('boss');
       await t.solve(1); await t.page.locator('.foe').waitFor(); await t.page.waitForTimeout(1500); await t.shot('fight'); assert.ok((await t.result()).includes(`${b.name}, beaten`)); assert.equal(await t.page.locator('.foe, .shot').count(), 0); assert.match(await t.result(), /Paw confetti unlocked/); await t.page.waitForTimeout(600); await t.shot('beaten');
-      await t.hit('shareResult'); const text = await last(); assert.ok(text.includes(b.face)); assert.match(text, /#boss$/); await t.hit('quit');
+      await t.hit('shareResult'); const text = await last(); assert.ok(text.includes(b.face)); assert.match(text, /#boss=\d{4}-\d\d-\d\d$/); await t.hit('quit');
       await t.hit('boss'); await t.page.locator('.face.big').waitFor(); await t.hit('shareBoss'); assert.equal(await last(), text); await t.hit('bossAgain'); await t.page.locator('.pane').first().waitFor(); assert.ok((await t.game()).replay); await t.hit('leave');
       const o = await open('boss-link', { store: { 'spotty:prefs': known.prefs }, hash: '#boss' }); await o.page.locator('.pane').first().waitFor(); assert.equal((await o.game()).kind, 'boss'); await o.close();
     });
@@ -161,7 +161,7 @@ const groups = {
     const t = await open('rewards', { store: { ...taught, 'spotty:daily': daily, 'spotty:records': [{ id: 'x', d: 'hard', v: 'classic', t: 900, m: 0, h: 0, at: Date.now() }] } });
     await s('a missed day is covered, and a hat-trick can be shared', async () => {
       await t.tab('daily'); assert.equal(await t.page.locator('.figures dd').first().textContent(), '8'); assert.ok(await t.page.locator('.savers').isVisible()); await t.page.waitForTimeout(200); await t.page.screenshot({ path: out ? `${out}/rewards-daily.png` : undefined, fullPage: true });
-      await t.hit('playDaily', '[data-d=hard]'); await t.page.locator('.pane').first().waitFor(); await t.solve(); assert.match(await t.result(), /Hat-trick!/); assert.match(await t.result(), /Star confetti unlocked/); await t.page.waitForTimeout(600); await t.shot('hat'); await t.page.locator('.result [data-act=shareHat]').tap(); assert.match(await t.page.evaluate(() => shared.at(-1)), /hat-trick 🎩[\s\S]*Easy 1:05\n🟢🟢🟡\nMedium 1:05[\s\S]*Hard/); await t.hit('quit');
+      await t.hit('playDaily', '[data-d=hard]'); await t.page.locator('.pane').first().waitFor(); await t.solve(); assert.match(await t.result(), /Hat-trick!/); assert.match(await t.result(), /Star confetti unlocked/); await t.page.waitForTimeout(600); await t.shot('hat'); await t.page.locator('.result [data-act=shareHat]').tap(); assert.match(await t.page.evaluate(() => shared.at(-1)), /hat-trick 🎩[\s\S]*Easy 1:05\n🟢🟢🟡\nMedium 1:05[\s\S]*Hard[\s\S]*#daily=\d{4}-\d\d-\d\d\.all\.classic124$/); await t.hit('quit');
     });
     await s('trophies, and the year as a picture', async () => {
       await t.tab('stats'); await t.page.screenshot({ path: out ? `${out}/rewards-stats.png` : undefined, fullPage: true }); await t.hit('review'); await t.page.locator('[data-act=sharePoster]:not(:disabled)').waitFor(); await t.page.waitForTimeout(4200); await t.shot('year');
@@ -182,6 +182,43 @@ const groups = {
       await t.page.reload(); await t.act('resume', `[data-id="${id}"]`).first().tap(); await t.page.locator('.pane').first().waitFor(); await t.solve(3); assert.match(await t.result(), /Your longest look\nOne of them took you 1:05/); await t.page.waitForTimeout(400); await t.shot('card');
       await t.hit('seeStuck'); await t.page.locator('#film-say', { hasText: 'This one took you 1:05' }).waitFor(); await t.hit('leave'); await t.page.locator('.stuck').waitFor(); await t.page.locator('.stuck [data-act=practise]').tap(); await t.page.locator('.pane').first().waitFor(); assert.equal((await t.game()).kind, 'practice'); assert.deepEqual(t.errors, []); await t.close();
     });
+  },
+  // Shares something, then opens the link on a different phone, as a friend would.
+  async shares(s) {
+    const key = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, done = { t: 65, on: true, m: 0, h: 0, marks: [0, 0, 1] };
+    const link = async (t, act, more = '') => { const n = await t.page.evaluate(() => shared.length); await t.page.locator(`[data-act=${act}]${more}`).first().tap(); await t.page.waitForFunction((k) => shared.length > k, n); return (await t.page.evaluate(() => shared.at(-1))).match(/#\S+$/)?.[0]; };
+    const friend = (hash) => open('shares-friend', { store: taught, hash }), board = async (o) => { await o.page.locator('#board .pane, #board .odd').first().waitFor(); return o.game(); };
+    const drawn = (t) => t.page.evaluate(() => document.querySelector('#board').innerHTML.replace(/ class="[^"]*"| style="[^"]*"/g, '')), same = (a, b) => assert.deepEqual(makePuzzle(b.spec), makePuzzle(a.spec));
+    const finish = async (t) => { const n = goalOf(await t.puzzle()); for (let k = 0; k < n; k++) { await t.find(k); await t.page.waitForTimeout(t.odd ? 950 : 25); } await t.result(); };
+    await s('a hat-trick opens those three pictures', async () => {
+      const t = await open('shares', { store: { ...taught, 'spotty:daily': { [key(3)]: { 'dog:easy': done, 'dog:medium': done, 'dog:hard': done } } }, hash: `#daily=${key(3)}.all.dog124` }); await t.hit('closeSheet'); const o = await friend(await link(t, 'shareHat')), rows = o.page.locator('.linked'); await rows.first().waitFor(); assert.deepEqual(await rows.locator('strong').allTextContents(), ['Easy', 'Medium', 'Hard']); assert.match(await o.page.locator('#sheet h2').innerText(), /^Hidden hounds on /); await o.page.waitForTimeout(300); await o.shot('hat');
+      await rows.nth(1).tap(); const g = await board(o); assert.equal(g.kind, 'daily'); assert.deepEqual(g.spec, dailySpec(key(3), 'dog', 'medium')); assert.deepEqual(o.errors, []); await o.close(); await t.close();
+    });
+    await s('a day’s results open exactly those', async () => {
+      const t = await open('shares', { store: { ...taught, 'spotty:daily': { [today()]: { 'classic:eagle': done, 'odd:hard': done, 'torch:breezy': done } } } }); await t.tab('daily'); const o = await friend(await link(t, 'shareDay')), rows = o.page.locator('.linked'); await rows.first().waitFor(); assert.deepEqual(await rows.locator('strong').allTextContents(), ['Side by side, Eagle eye', 'Torch, Breezy', 'Odd one out, Hard']); await rows.nth(2).tap(); assert.deepEqual((await board(o)).spec, dailySpec(today(), 'odd', 'hard')); await o.close(); await t.close();
+    });
+    await s('a daily and an old boss stay what they are, half done, finished and from Stats', async () => {
+      const [y, m, d] = bossDay().split('-').map(Number), last = bossDay(new Date(y, m - 1, d - 7));
+      for (const [hash, spec] of [[`#daily=${key(9)}.mirror.easy`, dailySpec(key(9), 'mirror', 'easy')], [`#boss=${last}`, bossOf(last).spec]]) {
+        const t = await friend(hash); assert.deepEqual((await board(t)).spec, spec); await t.page.waitForTimeout(1800); const pic = await drawn(t); await t.hit('menu'); assert.equal(await link(t, 'shareGame'), hash); await finish(t); assert.equal(await link(t, 'shareResult'), hash); await t.hit('quit'); await t.tab('stats'); assert.equal(await link(t, 'shareRecord'), hash);
+        const o = await friend(hash); assert.deepEqual((await board(o)).spec, spec); await o.page.waitForTimeout(1800); assert.equal(await drawn(o), pic); await o.close(); await t.close();
+      }
+    });
+    await s('a made picture’s result goes back to that picture, and practice to its own', async () => {
+      const made = '#m=x1~kitchen~1~0.5.9', t = await friend(made); await t.page.locator('#yes').tap(); await board(t); await t.page.waitForTimeout(300); const spec = (await t.game()).spec, { found, goal } = await t.game(); assert.equal(found.length, 0);
+      for (let k = 0; k < goal; k++) { await t.hit('hint'); await t.hit('hintShow'); await t.page.waitForTimeout(2300); } await t.result(); assert.equal(await link(t, 'shareResult'), made); assert.equal(spec.seed, 'x1'); await t.hit('quit');
+      await t.tab('tips'); await t.hit('practise', '[data-k=flip]'); const a = await board(t); await finish(t); const o = await friend(await link(t, 'shareResult')); await o.page.locator('#yes').tap(); same(a, await board(o)); await o.close(); await t.close();
+    });
+    await s('links that make no sense do no harm', async () => { for (const [bad, view] of [[`#daily=${today()}.all`, 'daily'], [`#daily=${today()}.all.nope12-odd6`, 'daily'], ['#daily=2026-02-31.classic.easy', 'daily'], ['#p=classic~easy~x~1~park~nope', 'home']]) { const o = await friend(bad); await o.page.locator(`body[data-view=${view}]`).waitFor(); assert.equal(await o.page.locator('.linked').count(), 0); assert.deepEqual(o.errors, []); await o.close(); } });
+  },
+  async sharesAll(s) {
+    const link = async (t, act) => { await t.page.evaluate(() => { shared.length = 0; }); await t.act(act).first().tap(); await t.page.waitForFunction(() => shared.length); return (await t.page.evaluate(() => shared[0])).match(/#\S+$/)[0]; }, friend = async (hash) => { const o = await open('shares-friend', { store: taught, hash }); await o.page.locator('#yes').tap(); await o.page.locator('#board .pane, #board .odd').first().waitFor(); return o; };
+    const finish = async (t) => { const p = await t.puzzle(); for (let k = 0; k < goalOf(p); k++) { await t.find(k); await t.page.waitForTimeout(p.rounds ? 950 : 25); } await t.result(); }, drawn = (t) => t.page.evaluate(() => document.querySelector('#board').innerHTML.replace(/ class="[^"]*"| style="[^"]*"/g, ''));
+    await Promise.all(TYPES.map(({ id }) => s(`${id}: a result, the reply, and an old one from Stats all open the same picture`, async () => {
+      const t = await open('shares', { store: taught }); await t.start(id, 'easy'); await t.page.waitForTimeout(400); const spec = (await t.game()).spec, pic = await drawn(t); await finish(t); const first = await link(t, 'shareResult'); await t.hit('quit');
+      await t.page.evaluate(() => { localStorage.removeItem('spotty:replays'); }); await t.page.reload(); await t.tab('stats'); const old = await link(t, 'shareRecord'); assert.equal(old.split('&')[0], first.split('&')[0]);
+      const o = await friend(first); assert.deepEqual((await o.game()).spec, spec); await o.page.waitForTimeout(400); assert.equal(await drawn(o), pic); await finish(o); const reply = await link(o, 'shareResult'); assert.match(reply, /&c=/); const q = await friend(reply); assert.deepEqual((await q.game()).spec, spec); for (const x of [t, o, q]) { assert.deepEqual(x.errors, []); await x.close(); }
+    })));
   },
   async lessons(s, t) {
     for (const id of ['dog', 'mirror', 'memory', 'torch', 'odd']) await s(`${id} has a lesson, start to finish`, async () => {

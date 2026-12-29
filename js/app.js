@@ -283,8 +283,8 @@ function bossCard() {
   const b = bossOf(bossDay()), r = bosses[b.k], open = openBoss(b.k);
   return `<button class="row card boss" data-act="boss"><span class="face" aria-hidden="true">${b.face}</span><span class="grow"><strong>${b.name}</strong><span>${r ? `Beaten in ${fmt(r.t)}. A new boss comes on Sunday.` : open ? `${health(open)}% health left` : `This week’s boss. ${levelById(b.level).name} ${typeById(b.type).name}.`}</span></span>${icon(r ? 'tick' : 'next')}</button>`;
 }
-function playBoss(again) {
-  const b = bossOf(bossDay()), open = openBoss(b.k);
+function playBoss(k = bossDay(), again) {
+  const b = bossOf(k), open = openBoss(b.k);
   if (!again && bosses[b.k]) return bossResult(b.k);
   if (open) { g = open; return enterGame(); }
   openGame(b.spec, { kind: 'boss', date: b.k, replay: !!bosses[b.k] });
@@ -292,12 +292,12 @@ function playBoss(again) {
 function bossResult(k) {
   const b = bossOf(k), r = bosses[k];
   openSheet(`<div class="result"><p class="face big" aria-hidden="true">${b.face}</p><h2>${b.name}, beaten</h2><p class="time num">${fmt(r.t)}</p><p>${howItWent(r.m, r.h, r.p)}</p>${marksHTML(r.marks, b.type)}
-    <div class="stack"><button class="btn primary" data-act="shareBoss" data-k="${k}">${icon('share')}Share result</button><div class="duo">${k === bossDay() ? '<button class="btn" data-act="bossAgain">Play again</button>' : ''}<button class="btn" data-act="closeSheet">Done</button></div></div></div>`);
+    <div class="stack"><button class="btn primary" data-act="shareBoss" data-k="${k}">${icon('share')}Share result</button><div class="duo"><button class="btn" data-act="bossAgain" data-k="${k}">Play again</button><button class="btn" data-act="closeSheet">Done</button></div></div></div>`);
   rainOn(makePuzzle(b.spec), k);
 }
 function shareBoss(k) {
   const b = bossOf(k), r = bosses[k];
-  if (r) share([`${NAME} weekly boss, ${shortDay(k)}`, `${b.face} ${b.name}, beaten in ${fmt(r.t)}`, scoreLine({ ...r, type: b.type }), '', emojiRows(r.marks, b.type), '', `${baseURL()}#boss`].join('\n'));
+  if (r) share([`${NAME} weekly boss, ${shortDay(k)}`, `${b.face} ${b.name}, beaten in ${fmt(r.t)}`, scoreLine({ ...r, type: b.type }), '', emojiRows(r.marks, b.type), '', bossLink(k)].join('\n'));
 }
 
 // ---- trophies
@@ -697,8 +697,10 @@ function win() {
   if (g.beat) note = t < g.beat.t ? `You beat ${fmt(g.beat.t)} by ${fmt(g.beat.t - t)}.` : t === g.beat.t ? `A dead heat with ${fmt(g.beat.t)}.` : `${fmt(g.beat.t)} still stands. You were ${fmt(t - g.beat.t)} behind.`;
   if (g.type === 'dog' && !g.revealed) { prefs.dogs = (prefs.dogs || 0) + g.goal; savePrefs(); }
   if (ranked()) {
-    const prev = bestTime(g.level, g.type), rec = { id: g.id, d: g.level, v: g.type, t, m: g.misses, h: g.hints, p: looksOf(g.log), b: marks.join(''), at: Date.now(), ...(puzzle.scene ? { s: puzzle.scene } : {}), ...(g.kind === 'daily' ? { k: g.date } : {}) };
-    records.push(rec); records = records.slice(-2000); save('records', records);
+    const prev = bestTime(g.level, g.type), rec = { id: g.id, d: g.level, v: g.type, t, m: g.misses, h: g.hints, p: looksOf(g.log), b: marks.join(''), at: Date.now(), ...(puzzle.scene ? { s: puzzle.scene } : {}), ...(g.kind === 'daily' ? { k: g.date } : g.kind === 'boss' ? { boss: g.date } : { q: g.spec }) };
+    records.push(rec);
+    records.slice(0, -20).forEach((x) => delete x.q); // only recent ones can be shared
+    records = records.slice(-2000); save('records', records);
     if (g.kind === 'daily' && !solvedOn(g.date, g.type, g.level)) { (daily[g.date] ||= {})[slot(g.type, g.level)] = { t, on: g.date === dayKey(), m: rec.m, h: rec.h, p: rec.p, marks }; save('daily', daily);
       hat = g.date === dayKey() && rewards.HAT.includes(g.level) && rewards.hatOn(daily, g.date, g.type).length === 3; }
     if (g.kind === 'boss' && !bosses[g.date]) { bosses[g.date] = { t, m: rec.m, h: rec.h, p: rec.p, marks }; save('bosses', bosses); }
@@ -937,7 +939,13 @@ async function readPhoto(file) {
 
 // ------------------------------------------------------------------ sharing
 
-const baseURL = () => location.href.split('#')[0];
+// Everything shared ends with a link to the very same picture, whoever opens it and whenever they do.
+const baseURL = () => location.origin + location.pathname.replace(/index\.html$/, '');
+const dailyLink = (k, type, level) => `${baseURL()}#daily=${k}.${type}.${level}`;
+const bossLink = (k) => `${baseURL()}#boss=${k}`;
+/** Several from one day: each type, then a digit for each of its levels. `#daily=2027-01-05.all.classic124-dog0` */
+const dayLink = (k, list) => `${baseURL()}#daily=${k}.all.${TYPES.map((v) => [v.id, list.filter((x) => x.type === v.id).map((x) => LEVELS.findIndex((l) => l.id === x.level)).join('')]).filter((x) => x[1]).map((x) => x.join('')).join('-')}`;
+const readDay = (text = '') => text.split('-').flatMap((part) => { const [, type, ns] = /^([a-z]+)(\d+)$/.exec(part) || []; return typeById(type) ? [...new Set(ns)].filter((n) => levelsFor(type).includes(LEVELS[n])).map((n) => ({ type, level: LEVELS[n].id })) : []; });
 async function share(text, url = '') {
   if (navigator.share) { try { await navigator.share(url ? { text, url } : { text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(`${text} ${url}`.trim()); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
@@ -951,46 +959,63 @@ function resultText({ title, type, level, t, m, h, p, marks, streak = 0, dare = 
 const dayTitle = (k) => `${NAME}, ${shortDay(k)}`;
 function shareDaily(k, type, level) {
   const r = solvedOn(k, type, level);
-  if (r) share(resultText({ title: dayTitle(k), type, level: levelById(level).name, t: r.t, m: r.m || 0, h: r.h || 0, p: r.p, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily=${k}.${type}.${level}`));
+  if (r) share(resultText({ title: dayTitle(k), type, level: levelById(level).name, t: r.t, m: r.m || 0, h: r.h || 0, p: r.p, marks: r.marks, streak: r.on ? streaks().now : 0 }, dailyLink(k, type, level)));
 }
 /** Three results, each with its emoji. */
 function shareHat(k, type) {
   const st = streaks().now;
-  share([`${NAME} hat-trick 🎩 ${shortDay(k)}`, typeById(type).name, ...(st > 1 && k === dayKey() ? [`🔥 ${st}`] : []), '', ...rewards.HAT.flatMap((d) => { const r = solvedOn(k, type, d); return [`${levelById(d).name} ${fmt(r.t)}`, ...(r.marks?.length ? [r.marks.map((m) => faces(type)[m]).join('')] : [])]; }), '', `${baseURL()}#daily`].join('\n'));
+  share([`${NAME} hat-trick 🎩 ${shortDay(k)}`, typeById(type).name, ...(st > 1 && k === dayKey() ? [`🔥 ${st}`] : []), '', ...rewards.HAT.flatMap((d) => { const r = solvedOn(k, type, d); return [`${levelById(d).name} ${fmt(r.t)}`, ...(r.marks?.length ? [r.marks.map((m) => faces(type)[m]).join('')] : [])]; }), '', dayLink(k, rewards.HAT.map((level) => ({ type, level })))].join('\n'));
 }
 /** One result shares in full. Several share as a list. */
 function shareDay(k) {
   const all = TYPES.flatMap((v) => levelsFor(v.id).map((l) => ({ v, l, r: solvedOn(k, v.id, l.id) }))).filter((x) => x.r);
   if (all.length < 2) return all[0] && shareDaily(k, all[0].v.id, all[0].l.id);
   const st = all.some((x) => x.r.on) ? streaks().now : 0;
-  share([dayTitle(k), '', ...all.map(({ v, l, r }) => `${v.id === 'dog' ? '🐶' : '👀'} ${v.name}, ${l.name} ${fmt(r.t)} ${[r.m ? `❌ ${r.m}` : '', r.h ? `💡 ${r.h}` : '', r.p ? `${faces(v.id)[3]} ${r.p}` : ''].filter(Boolean).join(' ') || '✨'}`), ...(st > 1 ? [`🔥 ${st}`] : []), '', `${baseURL()}#daily`].join('\n'));
+  share([dayTitle(k), '', ...all.map(({ v, l, r }) => `${v.id === 'dog' ? '🐶' : '👀'} ${v.name}, ${l.name} ${fmt(r.t)} ${[r.m ? `❌ ${r.m}` : '', r.h ? `💡 ${r.h}` : '', r.p ? `${faces(v.id)[3]} ${r.p}` : ''].filter(Boolean).join(' ') || '✨'}`), ...(st > 1 ? [`🔥 ${st}`] : []), '', dayLink(k, all.map(({ v, l }) => ({ type: v.id, level: l.id })))].join('\n'));
 }
-const gameLink = (spec, extra = '') => `${baseURL()}#p=${[spec.type, spec.level, spec.seed, spec.ed, spec.scene || ''].join('~')}${extra}`;
+const specLink = (x) => `${baseURL()}#p=${[x.type, x.level, x.seed, x.ed, ...(x.scene || x.only ? [x.scene || ''] : []), ...(x.only ? [x.only] : [])].join('~')}`;
+/** The game that's open, as itself: a daily stays a daily, and a boss a boss. */
+const gameLink = (x) => (x.kind === 'daily' ? dailyLink(x.date, x.type, x.level) : x.kind === 'boss' ? bossLink(x.date) : x.kind === 'made' ? madeLink(x.spec) : specLink(x.spec));
+/** A picture with a time to beat, and how it was going along the way if that's known. */
+const dareLink = (r, spec, log, pace = rewards.packPace(rewards.paceOf(log, r.t))) => `${specLink(spec)}&c=${r.t}.${r.h}${pace ? `.${pace}` : ''}`;
 function shareResult() {
   const t = Math.max(1, Math.floor(g.t)), marks = marksOf(g.log), level = levelById(g.level)?.name, base = { type: g.type, t, m: g.misses, h: g.hints, p: looksOf(g.log), marks };
-  if (g.kind === 'daily') return solvedOn(g.date, g.type, g.level) && !g.replay ? shareDaily(g.date, g.type, g.level) : share(resultText({ ...base, title: dayTitle(g.date), level }, `${baseURL()}#daily=${g.date}.${g.type}.${g.level}`));
+  if (g.kind === 'daily') return solvedOn(g.date, g.type, g.level) && !g.replay ? shareDaily(g.date, g.type, g.level) : share(resultText({ ...base, title: dayTitle(g.date), level }, dailyLink(g.date, g.type, g.level)));
   if (g.kind === 'boss') return shareBoss(g.date);
   if (g.kind === 'photo') return share(resultText({ ...base, title: `${NAME}, from my own photo` }, baseURL()));
-  if (g.kind === 'made') return share(resultText({ ...base, title: 'I found all your changes' }, baseURL()));
-  if (g.beat) return share(resultText({ ...base, title: t < g.beat.t ? `I beat your ${fmt(g.beat.t)}` : t === g.beat.t ? 'A dead heat' : `You win, by ${fmt(t - g.beat.t)}`, level }, baseURL()));
-  dare({ ...base, level }, g.spec.only ? null : g.spec, g.log);
+  if (g.kind === 'made') return share(resultText({ ...base, title: 'I found all your changes' }, gameLink(g)));
+  if (g.beat) return share(resultText({ ...base, title: t < g.beat.t ? `I beat your ${fmt(g.beat.t)}` : t === g.beat.t ? 'A dead heat' : `You win, by ${fmt(t - g.beat.t)}`, level }, dareLink(base, g.spec, g.log)));
+  dare({ ...base, level }, g.spec, g.log);
 }
 /** A result with the picture to try, if there's still a copy of it. */
-const dare = (r, spec, log, pace = rewards.packPace(rewards.paceOf(log, r.t))) => share(resultText({ ...r, title: NAME, dare: !spec ? '' : r.type === 'dog' ? 'Can you find them faster?' : 'Can you beat that?' }, spec ? gameLink(spec, `&c=${r.t}.${r.h}${pace ? `.${pace}` : ''}`) : baseURL()));
+const dare = (r, spec, log) => share(resultText({ ...r, title: NAME, dare: !spec ? '' : r.type === 'dog' ? 'Can you find them faster?' : 'Can you beat that?' }, spec ? dareLink(r, spec, log) : baseURL()));
 /** One of the recent games on the Stats page. */
 function shareRecord(r) {
   if (r.k && solvedOn(r.k, r.v, r.d)) return shareDaily(r.k, r.v, r.d);
+  if (r.boss && bosses[r.boss]) return shareBoss(r.boss);
   const film = replays.find((x) => x.id === r.id), marks = r.b ? [...r.b].map(Number) : film && marksOf(film.log);
-  dare({ type: r.v, level: levelById(r.d).name, t: Math.max(1, r.t), m: r.m, h: r.h, p: r.p, marks }, film?.spec, film?.log);
+  dare({ type: r.v, level: levelById(r.d).name, t: Math.max(1, r.t), m: r.m, h: r.h, p: r.p, marks }, film?.spec || r.q, film?.log);
 }
 /** A friend's picture, with their time to beat. The clock waits until you're ready. */
 function challenge(spec, beat) {
-  const open = games.find((x) => x.beat && x.spec.seed === spec.seed && x.type === spec.type);
+  const open = games.find((x) => x.beat && specLink(x.spec) === specLink(spec) && x.beat.t === beat.t);
   if (open) { g = open; return enterGame(); }
   openSheet(`<h2>Can you beat ${fmt(beat.t)}?</h2><p>A friend finished this ${levelById(spec.level).name} ${typeById(spec.type).name} in ${fmt(beat.t)}${beat.h ? `, with ${plural(beat.h, 'hint')}` : ' with no hints'}. Your clock starts when you do.</p><div class="stack"><button class="btn primary" id="yes">Start the clock</button><button class="btn" data-act="closeSheet">Not now</button></div>`);
   $('#yes').onclick = () => { closeSheet(); openGame(spec, { kind: 'challenge', beat }); };
 }
 const updateFirst = () => toast('That one needs a newer version. Open the app while you’re online and it’ll update.', null, 5000);
+/** What a friend finished in a day, each one a tap away. */
+function linkedDay(k, list) {
+  if (!list.length) return go('daily');
+  if (list.length === 1) return playDaily(k, list[0].type, list[0].level);
+  // Behind it, the Daily page for the same day and type.
+  day = k; prefs.type = list[0].type; savePrefs(); go('daily');
+  const one = list.every((x) => x.type === list[0].type);
+  openSheet(sheetHead(`${one ? typeById(list[0].type).name : 'Dailies'} ${k === dayKey() ? 'today' : `on ${shortDay(k)}`}`) + `<p>These are the pictures you were sent. They’re the same for everyone.</p><div class="list">${list.map(({ type, level }) => {
+    const r = solvedOn(k, type, level), open = openDaily(k, type, level);
+    return `<button class="row linked" data-act="playDaily" data-k="${k}" data-v="${type}" data-d="${level}">${spots(LEVELS.findIndex((l) => l.id === level) + 1)}<span class="grow"><strong>${one ? '' : `${typeById(type).name}, `}${levelById(level).name}</strong></span><span class="end num">${r ? fmt(r.t) : open ? progress(open) : 'Play'}</span></button>`; }).join('')}</div>`);
+}
+const isDay = (k) => /^\d{4}-\d\d-\d\d$/.test(k) && dayKey(fromKey(k)) === k;
 function readHash() {
   const h = location.hash.slice(1);
   if (!h) return;
@@ -999,11 +1024,16 @@ function readHash() {
   if (h === 'boss') return playBoss();
   if (h === 'continue') return games[0] && actions.resume({ id: games[0].id });
   const q = new URLSearchParams(h);
+  if (q.has('boss')) {
+    const k = q.get('boss');
+    if (!isDay(k) || bossDay(fromKey(k)) !== k) return playBoss();
+    return k > bossDay() ? toast('That boss hasn’t arrived here yet.') : playBoss(k);
+  }
   if (q.has('daily')) {
-    const [k, type, level] = q.get('daily').split('.');
-    if (!/^\d{4}-\d\d-\d\d$/.test(k) || dayKey(fromKey(k)) !== k || !typeById(type) || !levelsFor(type).some((l) => l.id === level)) return go('daily');
+    const [k, type, level] = q.get('daily').split('.'), list = type === 'all' ? readDay(level) : null;
+    if (!isDay(k) || (!list && (!typeById(type) || !levelsFor(type).some((l) => l.id === level)))) return go('daily');
     if (k > dayKey()) { go('daily'); return toast('That day hasn’t started here yet.'); }
-    return playDaily(k, type, level);
+    return list ? linkedDay(k, list) : playDaily(k, type, level);
   }
   if (q.has('m')) {
     const [seed, scene, ed, use = ''] = q.get('m').split('~'), spec = { type: 'classic', level: 'medium', seed, scene, ed: +ed, use: use.split('.').map(Number) };
@@ -1014,10 +1044,10 @@ function readHash() {
     return;
   }
   if (!q.has('p')) return;
-  const [type, level, seed, ed, scene] = q.get('p').split('~'), said = (q.get('c') || '').split('.'), [t, hints = 0] = said.map(Number);
+  const [type, level, seed, ed, scene, only] = q.get('p').split('~'), said = (q.get('c') || '').split('.'), [t, hints = 0] = said.map(Number);
   if (+ed > latestEdition()) return updateFirst();
-  if (!typeById(type) || !levelsFor(type).some((l) => l.id === level) || !seed || !(+ed >= 1) || (scene && !SCENES[scene])) return toast('That link is incomplete.');
-  const spec = { type, level, seed, ed: +ed, ...(scene ? { scene } : {}) };
+  if (!typeById(type) || !levelsFor(type).some((l) => l.id === level) || !seed || !(+ed >= 1) || (scene && !SCENES[scene]) || (only && !kindOf(only))) return toast('That link is incomplete.');
+  const spec = { type, level, seed, ed: +ed, ...(scene ? { scene } : {}), ...(only ? { only } : {}) };
   if (t > 0 && t < 1e5) challenge(spec, { t: Math.floor(t), h: Math.min(99, Math.max(0, Math.floor(hints) || 0)), pace: rewards.unpackPace(said[2]) }); else openGame(spec, { kind: 'challenge' });
 }
 addEventListener('hashchange', readHash);
@@ -1123,7 +1153,7 @@ const actions = {
   replayDaily: (d) => openReplay(d.id, view === 'daily' ? 'daily' : 'home', { daily: [d.k, d.v, d.d] }),
   practise: (d) => { closeSheet(); openGame({ type: 'classic', level: 'medium', seed: seedNow(), ed: latestEdition(), scene: nextScene('classic'), only: d.k }, { kind: 'practice' }); toast(kindOf(d.k).says, null, 4000); },
   tour: ({ v = 'classic' }) => { closeSheet(); if (view === 'game') saveGame(); if (v === 'classic') { prefs.taught = true; savePrefs(); } games = games.filter((x) => x.kind !== 'tour'); openGame({ type: v, level: 'breezy', ed: 1, ...LESSONS[v].spec }, { kind: 'tour' }); },
-  boss: () => playBoss(), bossAgain: () => { closeSheet(); playBoss(true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.v),
+  boss: () => playBoss(), bossAgain: (d) => { closeSheet(); playBoss(d.k, true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.v),
   locked: (d) => { const u = rewards.UNLOCKS.find((x) => x.id === d.id); toast(`${u.how} to unlock this.`); },
   seeStuck: (d) => { openReplay(g.id, 'result'); if (film) { film.playing = false; seek(+d.n); } },
   review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster, replayPoster: () => shown?.play?.(),
@@ -1134,9 +1164,9 @@ const actions = {
   leave: () => { if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : g.kind === 'daily' ? cameFrom : 'home') : 'home'); },
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.type = g.type; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.type, g.kind === 'tour' ? 'breezy' : g.level); },
-  menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind === 'normal' || g.kind === 'challenge' ? '<button data-act="shareGame">Share this picture</button>' : ''}${g.kind === 'tour' ? '' : `<button data-act="tour" data-v="${g.type}">How ${typeById(g.type).name} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),
+  menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind !== 'photo' ? '<button data-act="shareGame">Share this picture</button>' : ''}${g.kind === 'tour' ? '' : `<button data-act="tour" data-v="${g.type}">How ${typeById(g.type).name} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),
   menuPause: () => { closeSheet(); if (!paused) togglePause(); },
-  shareGame: () => { closeSheet(); share(g.type === 'dog' ? 'Can you find all the dogs?' : 'Can you spot what’s different?', gameLink(g.spec)); }, shareResult,
+  shareGame: () => { closeSheet(); share(g.type === 'dog' ? 'Can you find all the dogs?' : 'Can you spot what’s different?', gameLink(g)); }, shareResult,
   askRestart: () => confirmSheet('Start again?', 'Everything you’ve found goes back into hiding.', 'Start again', restart), doRestart: () => { closeSheet(); restart(); },
   askReveal: () => confirmSheet('Show the answers?', 'This ends the game, and it won’t count in your stats.', 'Show them', () => { g.revealed = true; paused = false; if (g.type === 'odd') { g.found = puzzle.rounds.map((_, n) => ({ n, how: 1 })); drawRound(); } else puzzle.changes.forEach((_, n) => isFound(n) || g.found.push({ n, how: 1 })); win(); }, false),
   replay: (d) => openReplay(d.id, d.from),
