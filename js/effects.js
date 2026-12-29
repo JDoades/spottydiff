@@ -4,6 +4,15 @@
 
 const shade = (k) => `oklch(74% .17 ${(k * 47 + 70) % 360})`;
 const rand = (a, b) => a + Math.random() * (b - a);
+let glyphs = null;
+/** Draws an emoji small, to throw about. */
+const drawn = new Map();
+function emoji(text) {
+  if (!drawn.has(text)) { const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 96; x.font = '72px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 48, 52); drawn.set(text, c); }
+  return drawn.get(text);
+}
+/** What confetti is made of: spots, or spots with some of these mixed in. */
+export const confetti = (name) => { glyphs = { hearts: ['❤️', '💛', '💙', '💜'], stars: ['⭐', '🌟', '✨'], snow: ['❄️', '⛄'], paws: ['🐾', '🦴'] }[name] || null; };
 const things = (panes) => panes.map((p) => [...p.querySelectorAll('.it')]);
 
 /** Sets out a new picture. A daily drops everything in piece by piece. Anything else fades in. Returns how long it takes. */
@@ -34,19 +43,19 @@ export function wave(panes) {
 /** A short puff of spots where something was found. */
 export function puff(x, y, k = 0) {
   const show = overlay();
-  for (let i = 0; i < 14; i++) { const a = rand(0, 6.3), v = rand(90, 260); show.bits.push({ ...scrap(x, y, Math.cos(a) * v, Math.sin(a) * v - 80, k), size: rand(5, 11), round: true, sink: 0, life: rand(0.35, 0.7) }); }
+  for (let i = 0; i < 14; i++) { const a = rand(0, 6.3), v = rand(90, 260); show.bits.push({ ...scrap(x, y, Math.cos(a) * v, Math.sin(a) * v - 80, k), size: rand(5, 11), stamp: null, round: true, sink: 0, life: rand(0.35, 0.7) }); }
   show.play(true);
 }
 
 /** Draws some things from the picture small, to throw about. */
-export async function stamps(svgs) {
+export async function stamps(svgs, px = 96) {
   return (await Promise.all(svgs.map(async ({ svg, w, h }) => {
     try {
-      const img = new Image(), k = 96 / Math.max(w, h), c = document.createElement('canvas');
+      const img = new Image(), k = px / Math.max(w, h), c = document.createElement('canvas');
       img.src = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w * k}" height="${h * k}" viewBox="0 0 ${w} ${h}">${svg}</svg>`)}`;
       await img.decode();
-      c.width = c.height = 96;
-      c.getContext('2d').drawImage(img, (96 - w * k) / 2, (96 - h * k) / 2);
+      c.width = c.height = px;
+      c.getContext('2d').drawImage(img, (px - w * k) / 2, (px - h * k) / 2);
       return c;
     } catch { return null; }
   }))).filter(Boolean);
@@ -86,6 +95,8 @@ export function celebrate(panes, spots, pictures, on) {
     for (const its of things(panes)) its.forEach((el) => move(el, [{ transform: 'none' }, { transform: `translateY(${-rand(16, 46)}px) rotate(${rand(-24, 24)}deg) scale(1.2)`, offset: 0.36, easing: 'ease-in' }, { transform: 'translateY(0) scale(1.12, .86)', offset: 0.7 }, { transform: 'none' }], { duration: rand(620, 900), easing: 'ease-out' }));
     for (const p of panes) { const r = p.getBoundingClientRect(); pop(r.x + r.width / 2, r.y + r.height / 2, 70, 0, 900); for (let k = 0; k < 8; k++) toss(r.x + r.width * rand(0.15, 0.85), r.y + r.height * rand(0.3, 0.8), 1050); }
     cannons(55);
+    // A hat-trick earns hats.
+    if (on.hats) for (let k = 0; k < 30; k++) bits.push({ ...scrap(rand(0, w), h + rand(20, 260), rand(-120, 120), -rand(900, 1750)), stamp: emoji('🎩'), size: rand(28, 58) });
     show.play();
   });
   [[0.22, 0.2], [0.8, 0.16], [0.5, 0.1]].forEach(([x, y], k) => later(burstAt + 360 + k * 220, () => { pop(w * x, h * y, 42, k * 3 + 1, 480); show.play(); }));
@@ -105,6 +116,56 @@ export function celebrate(panes, spots, pictures, on) {
   const began = performance.now(), skip = () => performance.now() - began > 500 && later(0, result);
   addEventListener('click', skip, true);
   stopShow = () => { timers.forEach(clearTimeout); live.forEach((a) => a.cancel()); removeEventListener('click', skip, true); show.end(); stopShow = null; };
+}
+
+/**
+ * The end of a weekly boss. It looms over the picture, gets hit by each thing
+ * that was found, then goes up in smoke. Takes the same as celebrate, and `face`.
+ */
+export function slay(panes, spots, pictures, face, on) {
+  stop();
+  const show = overlay(), { bits, width: w, height: h } = show, rs = panes.map((p) => p.getBoundingClientRect()), timers = [], live = [];
+  const x = (Math.min(...rs.map((r) => r.left)) + Math.max(...rs.map((r) => r.right))) / 2, y = (Math.min(...rs.map((r) => r.top)) + Math.max(...rs.map((r) => r.bottom))) / 2;
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms)), move = (el, frames, opts) => { const a = el.animate(frames, opts); live.push(a); return a; };
+  const foe = document.createElement('div'), shots = [];
+  foe.className = 'foe'; foe.setAttribute('aria-hidden', 'true'); foe.textContent = face;
+  foe.style.cssText = `left:${x}px;top:${y}px;font-size:${Math.min(w * 0.55, h * 0.4)}px`;
+  document.body.append(foe);
+  const spray = (many, v, extra = {}) => { for (let k = 0; k < many; k++) { const a = rand(0, 6.3), s = rand(0.2, 1) * v; bits.push({ ...scrap(x, y, Math.cos(a) * s, Math.sin(a) * s - v * 0.3), ...extra }); } show.play(); };
+  for (const p of panes) move(p, [{}, { filter: 'brightness(.4)' }], { duration: 300, fill: 'forwards' });
+  move(foe, [{ transform: 'translate(-50%,-50%) scale(0) rotate(-20deg)' }, { transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.7 }, { transform: 'translate(-50%,-50%)' }], { duration: 460, easing: 'ease-out' });
+  let at = 620;
+  spots.forEach((places, k) => {
+    const [fx, fy] = places[0];
+    later(at, () => {
+      const n = pictures.length ? Object.assign(document.createElement('canvas'), { width: 96, height: 96 }) : document.createElement('b');
+      if (pictures.length) n.getContext('2d').drawImage(pictures[k % pictures.length], 0, 0);
+      n.className = 'shot'; shots.push(n); document.body.append(n);
+      const fly = move(n, [{ transform: `translate(${fx - 24}px,${fy - 24}px)` }, { transform: `translate(${x - 24}px,${y - 24}px) scale(1.7) rotate(${k % 2 ? 60 : -60}deg)` }], { duration: 190, easing: 'ease-in' });
+      fly.onfinish = fly.oncancel = () => n.remove();
+      later(190, () => {
+        on.step(k); spray(12, 420, { fill: shade(k + 1) });
+        const s = 1 - ((k + 1) / spots.length) * 0.4, lean = k % 2 ? 9 : -9;
+        move(foe, [{ transform: `translate(${lean * 2 - 50}%,-54%) scale(${s * 0.86}) rotate(${lean * 1.6}deg)`, filter: 'brightness(2.2)' }, { transform: `translate(-50%,-50%) scale(${s})`, filter: 'none' }], { duration: 210, easing: 'ease-out', fill: 'forwards' });
+      });
+    });
+    at += Math.max(140, 270 - k * 14);
+  });
+  later(at + 260, () => move(foe, [{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: 'translate(-46%,-50%) scale(.75) rotate(8deg)' }, { transform: 'translate(-54%,-50%) scale(.9) rotate(-8deg)' }, { transform: 'translate(-50%,-50%) scale(1.5)', filter: 'brightness(3)' }], { duration: 420, fill: 'forwards' }));
+  later(at + 680, () => {
+    foe.remove(); on.burst();
+    live.splice(0).forEach((a) => a.cancel());
+    spray(170, 1150); spray(12, 700, { stamp: emoji('💥'), size: 44 });
+    for (const side of [0, 1]) for (let k = 0; k < 60; k++) bits.push(scrap(side ? w + 10 : -10, h * rand(0.5, 0.85), (side ? -1 : 1) * rand(120, 900), -rand(500, 1450)));
+    for (const its of things(panes)) its.forEach((el) => move(el, HOP, { duration: rand(420, 700), easing: 'ease-out' }));
+  });
+  let shown = false;
+  const tidy = () => { removeEventListener('click', skip, true); timers.forEach(clearTimeout); live.splice(0).forEach((a) => a.cancel()); foe.remove(); shots.forEach((n) => n.remove()); };
+  const result = () => { if (shown) return; shown = true; tidy(); on.ready(); show.play(true); };
+  later(at + 1950, result);
+  const began = performance.now(), skip = () => performance.now() - began > 500 && later(0, result);
+  addEventListener('click', skip, true);
+  stopShow = () => { tidy(); show.end(); stopShow = null; };
 }
 
 /** Confetti that keeps falling behind a daily's result for as long as it's open, with things from the picture among it. */
@@ -134,7 +195,7 @@ export function rain(sheet, pictures) {
 }
 
 /** One piece of confetti. `sink` is how fast it ends up falling. */
-const scrap = (x, y, vx, vy, d) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.55, fill: shade(d || (Math.random() * 9) | 0), drag: rand(0.6, 1.5), sink: 260 });
+const scrap = (x, y, vx, vy, d) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.55, ...(glyphs && Math.random() < 0.45 ? { stamp: emoji(glyphs[(Math.random() * glyphs.length) | 0]), size: rand(16, 28) } : {}), fill: shade(d || (Math.random() * 9) | 0), drag: rand(0.6, 1.5), sink: 260 });
 /** A see-through layer over the whole app. */
 function overlay() {
   const s = stage(innerWidth, innerHeight);

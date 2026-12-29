@@ -1,4 +1,7 @@
 export const ICONS = {
+  lock: '<rect x="5.500" y="11" width="13" height="9" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 017 0v3"/>',
+  cup: '<path d="M7.500 4h9v5.500a4.500 4.500 0 01-9 0z" fill="currentColor"/><path d="M7.500 5.500H4.200c0 3.500 1.300 5 3.800 5.200M16.500 5.500h3.300c0 3.500-1.300 5-3.800 5.200M12 14v3.500M8.500 20h7M10 20c0-1.700.7-2.500 2-2.500s2 .8 2 2.500"/>',
+  shield: '<path d="M12 3.500l7 2.500v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6z"/><path d="M9 12l2.200 2.200L15.200 10"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.7"/><circle cx="8" cy="17" r="2.7"/>',
@@ -54,6 +57,19 @@ export const BADGES = [
   { id: 'month', name: 'Full month', how: 'Reach a 30-day daily streak', ok: (s) => s.streak >= 30 },
   { id: 'types', name: 'Bit of everything', how: 'Finish all six types of game', ok: (s) => s.types >= 6 },
   { id: 'sweep', name: 'Clean sweep', how: 'Finish all of a day’s pictures in one type', ok: (s) => s.sweep },
+  { id: 'hat', name: 'Hat-trick', how: 'Finish a day’s Easy, Medium and Hard in one game', ok: (s) => s.hat },
+  { id: 'boss', name: 'Caught in the act', how: 'Beat a weekly boss', ok: (s) => s.bosses >= 1 },
+  { id: 'bosses', name: 'Chief inspector', how: 'Beat 8 weekly bosses', ok: (s) => s.bosses >= 8 },
   { id: 'places', name: 'Well travelled', how: 'Finish pictures in 25 different places', ok: (s) => s.places >= 25 },
   { id: 'patient', name: 'Long look', how: 'Finish one that took over ten minutes', ok: (s) => s.last.t >= 600 },
 ];
+
+/** An easy first picture for each game, and what to say after each find. {n} is how many there are, {left} how many to go. */
+export const LESSONS = {
+  classic: { spec: { seed: 'hello', scene: 'kitchen' }, says: ['These two are nearly the same, but {n} things are different. Tap one when you see it, in either picture.', 'That’s it! {left} to go. Pinch to zoom in if you want a closer look.', 'Nicely spotted. If you get stuck, Hint will show you where to look.'] },
+  dog: { spec: { seed: 'hello', scene: 'park' }, says: ['{n} dogs are hiding in this picture. Tap one when you see it.', 'Good dog! {left} to go. Look for ears and noses poking out from behind things.'] },
+  mirror: { spec: { seed: 'hello', scene: 'kitchen' }, says: ['The second picture is flipped, like in a mirror. Tap anything that doesn’t match.', 'That’s it! {left} to go. Start in the middle and work outwards.'] },
+  memory: { spec: { seed: 'hello', scene: 'bedroom' }, says: ['Look closely, then swap. Tap any of the {n} things that changed.', 'Well remembered! {left} to go. Swap as often as you like.'] },
+  torch: { spec: { seed: 'hello', scene: 'livingRoom' }, says: ['Drag to shine your torch. It lights the same place in both pictures. Tap what’s different.', 'That’s it! {left} to go. Sweep along slowly, one row at a time.'] },
+  odd: { spec: { seed: 'hello' }, says: ['These are all the same, except one. Tap the odd one out.', 'That’s it! There are {left} more rounds, and each one is a bit different.'] },
+};

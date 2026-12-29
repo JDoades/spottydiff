@@ -1,11 +1,16 @@
 // The version that's running, shown by tapping the name on the home page. Raise
 // `n` for every release and say what's new in it. `npm test` checks that you did.
 export const RELEASE = {
-  n: 3,
-  on: '2026-12-28',
+  n: 4,
+  on: '2026-12-29',
   news: [
-    'Your first go at each game and level every day is now its daily.',
-    'Tap a daily you’ve finished to see your result again.',
-    'Share any recent game from Stats.',
+    'A boss picture arrives every Sunday. Can you beat it?',
+    'Your year in pictures, as an animation you can share.',
+    'Monthly trophies, and streak savers for the day you forget.',
+    'Finish Easy, Medium and Hard on the same day for a hat-trick.',
+    'New colours, confetti and emoji to unlock.',
+    'Race the ghost of your best game. Challenge a friend and they’ll race yours.',
+    'After a game, see what took you longest and practise it.',
+    'Every game now has its own very easy lesson.',
   ],
 };

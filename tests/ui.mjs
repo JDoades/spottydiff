@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { TYPES, LEVELS, levelsFor, makePuzzle, dailySpec, goalOf } from '../js/engine.js';
+import { bossDay, bossOf } from '../js/boss.js';
 import { serve, blank } from './serve.mjs';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2]; if (out) mkdirSync(out, { recursive: true });
@@ -49,6 +50,24 @@ const step = async (group, what, fn) => { try { await fn(); console.log(`ok   ${
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const known = { prefs: { taught: true, type: 'classic', key: 'test' } }, taught = { 'spotty:prefs': known.prefs };
 
+async function fits(s, sizes) {
+    for (const [w, h] of sizes) await s(`everything fits at ${w}×${h}`, async () => {
+      const t = await open('fits', { store: taught, viewport: { width: w, height: h } }), { page } = t;
+      const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      for (const v of ['daily', 'stats', 'tips', 'home']) { await t.tab(v); assert.ok(await wide() <= 0, `${v} is ${await wide()} too wide`); }
+      const check = async (what) => {
+        const bad = await page.evaluate(() => { const out = [], box = (e) => e.getBoundingClientRect(), show = [...document.querySelectorAll('.game .bar button, .game .title, .game .tray button, .pips > *, .pane, .odd, .say, .hint-head p')].filter((e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden'); for (const e of show) { const r = box(e); if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`${e.className || e.dataset.act} is off screen: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); } for (const p of show.filter((e) => e.matches('.pane, .odd'))) for (const e of show.filter((x) => !x.matches('.pane, .odd'))) { const a = box(p), b = box(e); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${e.className || e.dataset.act} is over the picture`); } const name = (e) => e.dataset.act || e.className || e.textContent.slice(0, 20), parts = show.filter((e) => !e.matches('.pane, .odd') && getComputedStyle(e).opacity > 0); parts.forEach((a, k) => parts.slice(k + 1).forEach((b) => { const p = box(a), q = box(b); if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} is over ${name(b)}`); })); return [...new Set(out)]; });
+        assert.deepEqual(bad, [], `${what}`);
+      };
+      for (const { id } of TYPES) {
+        await t.start(id, id === 'odd' ? 'hard' : 'eagle'); await page.waitForTimeout(120); await check(id); await t.shot(`${w}-${id}`);
+        const r = await page.locator('.pane, .odd').first().boundingBox(), least = id === 'odd' ? 44 : ['dog', 'memory'].includes(id) ? Math.min(w - 12, h * 0.95) : w > h ? Math.min(w / 2 - 14, h * 0.75) : w * 0.75; assert.ok(r.width >= least, `${id} is only ${Math.round(r.width)} wide`);
+        await t.hit('hint'); await page.waitForTimeout(60); await check(`${id} with a hint`); if (id === 'classic') await t.shot(`${w}-hint`); await t.hit('hintClose'); await t.hit('leave');
+      }
+      for (const { id } of TYPES) { await t.tab('tips'); await t.hit('tour', `[data-v=${id}]`); await page.waitForTimeout(100); await check(`the ${id} lesson`); assert.ok((await page.locator('.pane, .odd').first().boundingBox()).width >= (id === 'odd' ? 44 : Math.min(w * 0.5, h * 0.75) * 0.9), `the ${id} lesson is tiny`); await t.shot(`${w}-lesson-${id}`); await t.hit('leave'); } await t.hit('boss'); await page.waitForTimeout(100); await check('the boss'); await t.hit('leave'); await t.tab('home'); await t.hit('make'); await page.waitForTimeout(100); await check('making one'); assert.deepEqual(t.errors, []); await t.close();
+    });
+}
+
 const groups = {
   async first(s, t) {
     await s('the first tap goes straight into a picture', async () => { await t.shot('home'); await t.hit('tour'); await t.page.locator('.hintbox .say').waitFor(); await t.shot('start'); });
@@ -74,7 +93,7 @@ const groups = {
       await t.hit('shareResult'); const text = await t.page.evaluate(() => shared.at(-1)); assert.ok(text.includes(mark[0])); assert.match(text, new RegExp(`#p=${type}~${level}~${spec.seed}~`)); assert.match(text, /❌ 1 {2}💡 1/);
       await t.hit('quit'); await t.page.locator('.types').waitFor();
     });
-    await s('all six are in the stats, and the badge for it is won', async () => { assert.equal((await t.read('records')).length, 6); assert.ok((await t.read('badges')).types); await t.tab('stats'); await t.shot('stats'); assert.equal(await t.page.locator('.badges .got').count(), Object.keys(await t.read('badges')).length); });
+    await s('all six are in the stats, and the badge for it is won', async () => { assert.equal((await t.read('records')).length, 6); assert.ok((await t.read('badges')).types); await t.tab('stats'); await t.shot('stats'); assert.equal(await t.page.locator('.badges:not(.unlocks) .got').count(), Object.keys(await t.read('badges')).length); });
   },
   async daily(s, t) {
     await s('today’s picture is the same one for everybody', async () => { await t.hit('playToday'); await t.page.locator('.pane').first().waitFor(); await t.page.waitForTimeout(1700); assert.deepEqual((await t.game()).spec, dailySpec(today(), 'classic', 'breezy')); await t.shot('board'); });
@@ -120,6 +139,55 @@ const groups = {
       await o.page.locator('#sheet .result').waitFor(); assert.match(await o.page.locator('.result').textContent(), /12:34No wrong taps, no hints\./); assert.equal(await o.page.locator('.emoji').count(), 0); await o.hit('shareDaily'); await o.hit('closeSheet'); await o.tab('stats'); await o.hit('shareRecord'); for (const x of await o.page.evaluate(() => shared)) assert.doesNotMatch(x, /undefined|NaN|Can you/); assert.deepEqual(o.errors, []); await o.close();
     });
     assert.deepEqual(t.errors, []); await t.close();
+  },
+  async boss(s) {
+    const t = await open('boss', { store: { ...taught, 'spotty:records': [{ id: 'x', d: 'easy', v: 'classic', t: 60, m: 0, h: 0, at: Date.now() }] } }), b = bossOf(bossDay()), last = () => t.page.evaluate(() => shared.at(-1));
+    await s('this week’s boss has a health bar and its own ending', async () => {
+      await t.page.waitForTimeout(300); await t.shot('home'); await t.hit('boss'); await t.page.locator('.pane').first().waitFor(); const g = await t.game(); assert.equal(g.kind, 'boss'); assert.deepEqual(g.spec, b.spec); await t.page.waitForTimeout(1800);
+      await t.find(0); assert.match(await t.page.locator('#race').getAttribute('aria-label'), /health left/); await t.shot('health'); await t.hit('leave'); assert.match(await t.act('boss').innerText(), /% health left/); await t.hit('boss');
+      await t.solve(1); await t.page.locator('.foe').waitFor(); await t.page.waitForTimeout(1500); await t.shot('fight'); assert.ok((await t.result()).includes(`${b.name}, beaten`)); assert.equal(await t.page.locator('.foe, .shot').count(), 0); assert.match(await t.result(), /Paw confetti unlocked/); await t.page.waitForTimeout(600); await t.shot('beaten');
+      await t.hit('shareResult'); const text = await last(); assert.ok(text.includes(b.face)); assert.match(text, /#boss$/); await t.hit('quit');
+      await t.hit('boss'); await t.page.locator('.face.big').waitFor(); await t.hit('shareBoss'); assert.equal(await last(), text); await t.hit('bossAgain'); await t.page.locator('.pane').first().waitFor(); assert.ok((await t.game()).replay); await t.hit('leave');
+      const o = await open('boss-link', { store: { 'spotty:prefs': known.prefs }, hash: '#boss' }); await o.page.locator('.pane').first().waitFor(); assert.equal((await o.game()).kind, 'boss'); await o.close();
+    });
+    await s('what it unlocked can be picked, and the rest say how', async () => {
+      await t.hit('settings'); await t.hit('pick', '[data-k=confetti][data-v=paws]'); assert.equal((await t.read('settings')).confetti, 'paws'); await t.act('locked', '[data-id="marks:fruit"]').tap(); await t.page.locator('#toast.on', { hasText: 'Beat 3 weekly bosses' }).waitFor(); await t.page.locator('.prizes').first().scrollIntoViewIfNeeded(); await t.page.waitForTimeout(300); await t.shot('settings'); await t.hit('closeSheet');
+    });
+    assert.deepEqual(t.errors, []); await t.close();
+  },
+  async rewards(s) {
+    const key = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, r = { t: 65, on: true, m: 0, h: 0, marks: [0, 0, 1] };
+    const daily = Object.fromEntries([2, 3, 4, 5, 6, 7, 8].map((n) => [key(n), { 'classic:easy': r }])); daily[today()] = { 'classic:easy': r, 'classic:medium': r };
+    const t = await open('rewards', { store: { ...taught, 'spotty:daily': daily, 'spotty:records': [{ id: 'x', d: 'hard', v: 'classic', t: 900, m: 0, h: 0, at: Date.now() }] } });
+    await s('a missed day is covered, and a hat-trick can be shared', async () => {
+      await t.tab('daily'); assert.equal(await t.page.locator('.figures dd').first().textContent(), '8'); assert.ok(await t.page.locator('.savers').isVisible()); await t.page.waitForTimeout(200); await t.page.screenshot({ path: out ? `${out}/rewards-daily.png` : undefined, fullPage: true });
+      await t.hit('playDaily', '[data-d=hard]'); await t.page.locator('.pane').first().waitFor(); await t.solve(); assert.match(await t.result(), /Hat-trick!/); assert.match(await t.result(), /Star confetti unlocked/); await t.page.waitForTimeout(600); await t.shot('hat'); await t.page.locator('.result [data-act=shareHat]').tap(); assert.match(await t.page.evaluate(() => shared.at(-1)), /hat-trick 🎩[\s\S]*Easy 1:05\n🟢🟢🟡\nMedium 1:05[\s\S]*Hard/); await t.hit('quit');
+    });
+    await s('trophies, and the year as a picture', async () => {
+      await t.tab('stats'); await t.page.screenshot({ path: out ? `${out}/rewards-stats.png` : undefined, fullPage: true }); await t.hit('review'); await t.page.locator('[data-act=sharePoster]:not(:disabled)').waitFor(); await t.page.waitForTimeout(4200); await t.shot('year');
+      await t.page.evaluate(() => { navigator.canShare = () => true; navigator.share = async (d) => { shared.push(`${d.files[0].name} ${d.files[0].size}`); }; }); await t.hit('sharePoster'); const [, size] = (await t.page.evaluate(() => shared.at(-1))).match(/^spottydiff-\d{4}\.png (\d+)$/); assert.ok(+size > 30000); await t.hit('replayPoster'); await t.hit('closeSheet');
+    });
+    assert.deepEqual(t.errors, []); await t.close();
+  },
+  async ghost(s) {
+    await s('your best game and a friend’s are there to race', async () => {
+      const best = { id: 'b', d: 'easy', v: 'classic', t: 100, m: 0, h: 0, at: Date.now() }, t = await open('ghost', { store: { ...taught, 'spotty:settings': { timer: true }, 'spotty:records': [best], 'spotty:ghosts': { 'classic:easy': { t: 100, pace: [10, 30, 50, 60, 80] } } } });
+      await t.start('classic', 'easy'); await t.page.locator('#race').waitFor(); assert.match(await t.page.locator('#race').getAttribute('aria-label'), /Your best game was at/); await t.find(0); await t.page.waitForTimeout(500); await t.shot('race'); await t.hit('leave');
+      await t.hit('settings'); await t.hit('toggle', '[data-k=ghost]'); await t.hit('closeSheet'); await t.start('classic', 'easy'); assert.ok(await t.page.locator('#race').isHidden()); assert.deepEqual(t.errors, []); await t.close();
+      const o = await open('ghost-friend', { store: taught, hash: '#p=classic~easy~friend~1~park&c=95.1.1020304050' }); await o.page.locator('#yes').tap(); await o.page.locator('#race').waitFor(); assert.deepEqual((await o.game()).ghost, { t: 95, pace: [10, 20, 30, 40, 50], friend: true }); await o.close();
+    });
+    await s('the longest look is pointed out, seen and practised', async () => {
+      const t = await open('longest', { store: taught }); await t.start('classic', 'easy'); const id = (await t.game()).id; await t.hit('leave');
+      await t.page.evaluate((x) => { const gs = JSON.parse(localStorage['spotty:games']), g = gs.find((y) => y.id === x); g.t = 80; g.found = [0, 1, 2].map((n) => ({ n, how: 0 })); g.log = [[5, 'f', 0, 0], [10, 'f', 1, 0], [75, 'f', 2, 0]]; localStorage['spotty:games'] = JSON.stringify(gs); }, id);
+      await t.page.reload(); await t.act('resume', `[data-id="${id}"]`).first().tap(); await t.page.locator('.pane').first().waitFor(); await t.solve(3); assert.match(await t.result(), /Your longest look\nOne of them took you 1:05/); await t.page.waitForTimeout(400); await t.shot('card');
+      await t.hit('seeStuck'); await t.page.locator('#film-say', { hasText: 'This one took you 1:05' }).waitFor(); await t.hit('leave'); await t.page.locator('.stuck').waitFor(); await t.page.locator('.stuck [data-act=practise]').tap(); await t.page.locator('.pane').first().waitFor(); assert.equal((await t.game()).kind, 'practice'); assert.deepEqual(t.errors, []); await t.close();
+    });
+  },
+  async lessons(s, t) {
+    for (const id of ['dog', 'mirror', 'memory', 'torch', 'odd']) await s(`${id} has a lesson, start to finish`, async () => {
+      await t.hit('type', `[data-v=${id}]`); await t.page.locator('.learn').waitFor(); if (id === 'dog') { await t.page.waitForTimeout(300); await t.shot('sheet'); } await t.hit('tour'); await t.page.locator('.hintbox .say').waitFor(); await t.page.waitForTimeout(300); await t.shot(id); assert.doesNotMatch(await t.page.locator('.say').innerText(), /[{}]/);
+      const n = goalOf(await t.puzzle()); for (let k = 0; k < n; k++) { await t.find(k); await t.page.waitForTimeout(id === 'odd' ? 950 : 30); } await t.result(); await t.shot(`${id}-done`); assert.equal(await t.read('records'), null); await t.hit('again'); await t.page.locator('#board .pane, #board .odd').first().waitFor(); assert.equal((await t.game()).type, id); assert.equal((await t.game()).kind, 'daily'); await t.hit('leave');
+    });
   },
   async about(s) {
     const t = await open('about', { store: taught, serviceWorkers: 'allow' }), mode = () => t.page.locator('#mode').innerText(), look = async () => { await t.hit('about'); await t.page.locator('#mode li').nth(1).waitFor(); };
@@ -209,23 +277,7 @@ const groups = {
       await t.shot('desktop'); assert.match(await t.result(), /found them all/); assert.equal((await t.read('records'))[0].m, 0); assert.deepEqual(t.errors, []); await t.close();
     });
   },
-  async fits(s) {
-    for (const [w, h] of [[320, 568], [360, 640], [375, 667], [430, 932], [667, 375], [844, 390], [820, 1180], [1180, 820], [1440, 900]]) await s(`everything fits at ${w}×${h}`, async () => {
-      const t = await open('fits', { store: taught, viewport: { width: w, height: h } }), { page } = t;
-      const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-      for (const v of ['daily', 'stats', 'tips', 'home']) { await t.tab(v); assert.ok(await wide() <= 0, `${v} is ${await wide()} too wide`); }
-      const check = async (what) => {
-        const bad = await page.evaluate(() => { const out = [], box = (e) => e.getBoundingClientRect(), show = [...document.querySelectorAll('.game .bar button, .game .title, .game .tray button, .pips > *, .pane, .odd, .say, .hint-head p')].filter((e) => e.offsetParent && getComputedStyle(e).visibility !== 'hidden'); for (const e of show) { const r = box(e); if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) out.push(`${e.className || e.dataset.act} is off screen: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`); } for (const p of show.filter((e) => e.matches('.pane, .odd'))) for (const e of show.filter((x) => !x.matches('.pane, .odd'))) { const a = box(p), b = box(e); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${e.className || e.dataset.act} is over the picture`); } const name = (e) => e.dataset.act || e.className || e.textContent.slice(0, 20), parts = show.filter((e) => !e.matches('.pane, .odd') && getComputedStyle(e).opacity > 0); parts.forEach((a, k) => parts.slice(k + 1).forEach((b) => { const p = box(a), q = box(b); if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} is over ${name(b)}`); })); return [...new Set(out)]; });
-        assert.deepEqual(bad, [], `${what}`);
-      };
-      for (const { id } of TYPES) {
-        await t.start(id, id === 'odd' ? 'hard' : 'eagle'); await page.waitForTimeout(120); await check(id); await t.shot(`${w}-${id}`);
-        const r = await page.locator('.pane, .odd').first().boundingBox(), least = id === 'odd' ? 44 : ['dog', 'memory'].includes(id) ? Math.min(w - 12, h * 0.95) : w > h ? Math.min(w / 2 - 14, h * 0.75) : w * 0.75; assert.ok(r.width >= least, `${id} is only ${Math.round(r.width)} wide`);
-        await t.hit('hint'); await page.waitForTimeout(60); await check(`${id} with a hint`); if (id === 'classic') await t.shot(`${w}-hint`); await t.hit('hintClose'); await t.hit('leave');
-      }
-      await t.tab('tips'); await t.hit('tour'); await page.waitForTimeout(100); await check('the first picture'); await t.hit('leave'); await t.tab('home'); await t.hit('make'); await page.waitForTimeout(100); await check('making one'); assert.deepEqual(t.errors, []); await t.close();
-    });
-  },
+  fits: (s) => fits(s, [[320, 568], [360, 640], [375, 667]]), fitsTurned: (s) => fits(s, [[430, 932], [667, 375], [844, 390]]), fitsWide: (s) => fits(s, [[820, 1180], [1180, 820], [1440, 900]]),
 };
 const only = process.argv[3]?.split(',');
 if (only) for (const n of Object.keys(groups)) if (!only.includes(n)) delete groups[n];

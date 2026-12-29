@@ -6,6 +6,8 @@ A spot-the-difference game for phones that installs to the home screen and works
 
 - Six ways to play: Side by side, Hidden hounds, Mirror, Memory, Torch and Odd one out. All but the last come in seven levels.
 - New pictures every day for every type and level, the same for everybody, with a calendar for catching up, streaks and badges. The first go at each one every day is its daily.
+- A boss picture every Sunday, monthly trophies, streak savers, hat-tricks, and colours, confetti and emoji to unlock.
+- A very easy lesson for each game, a ghost of your best game to race, and a year in review to share as a picture.
 - As many other pictures as you like. Each is put together on the phone from hundreds of drawings, so they don't run out and don't repeat.
 - Hints that start with a free look at the right area. Then it can tell you what kind of thing to look for, or show you.
 - Emoji results at the end of every game and in Stats, and links that challenge a friend to beat your time.
@@ -38,6 +40,9 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/app.js` | Screens, input, game state |
 | `js/photo.js` | Makes a puzzle from a photo |
 | `js/coach.js` | What to practise, and where a finished game got stuck |
+| `js/rewards.js` | Streaks, trophies, unlocks and ghosts, all worked out from the saved results |
+| `js/boss.js` | The weekly boss |
+| `js/review.js` | The year in review, and its picture |
 | `js/effects.js` | Animations. Dailies get the big ones, other games stay quiet |
 | `js/store.js` | Saving and backups |
 | `js/content.js` | Icons, tips, badges |

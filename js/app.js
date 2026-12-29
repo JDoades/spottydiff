@@ -6,7 +6,10 @@ import { load, save, exportAll, importAll, wipe, DEFAULTS } from './store.js';
 import { asked, found as foundAlone, weakest, stuckMoments, marksOf, looksOf } from './coach.js';
 import { makeBoard } from './board.js';
 import * as fx from './effects.js';
-import { ICONS, TIPS, BADGES } from './content.js';
+import * as rewards from './rewards.js';
+import { bossDay, bossOf } from './boss.js';
+import { yearsPlayed, yearIn, spoken, picture as poster, play as playPoster, WIDTH, HEIGHT } from './review.js';
+import { ICONS, TIPS, BADGES, LESSONS } from './content.js';
 import { RELEASE } from './version.js';
 
 const NAME = 'Spotty Diff';
@@ -27,6 +30,8 @@ let badges = load('badges', {});
 let prefs = { type: 'classic', ...load('prefs', {}) };
 let replays = load('replays', []);   // the last few finished games, tap by tap
 let coach = load('coach', {});
+let bosses = load('bosses', {});     // { Sunday's date: result }
+let ghosts = load('ghosts', {});     // the pace of each best game
 prefs.key ||= Math.random().toString(36).slice(2, 10); // sets the order this device meets the scenes in
 
 let view = 'home';
@@ -68,18 +73,11 @@ const solvedOn = (k, type, level) => daily[k]?.[slot(type, level)];
 const openDaily = (k, type, level) => games.find((x) => x.kind === 'daily' && x.date === k && x.type === type && x.level === level);
 /** Today's daily, if they haven't touched it yet. */
 const dailyWaiting = (type, level) => !solvedOn(dayKey(), type, level) && !openDaily(dayKey(), type, level);
-function streaks() {
-  const on = (d) => resultsOn(dayKey(d)).some((x) => x.on), d = new Date();
-  let now = 0, best = 0, run = 0, prev = null;
-  if (!on(d)) d.setDate(d.getDate() - 1);
-  while (on(d)) { now++; d.setDate(d.getDate() - 1); }
-  for (const k of Object.keys(daily).filter((x) => resultsOn(x).some((y) => y.on)).sort()) {
-    const t = fromKey(k);
-    run = prev && Math.round((t - prev) / 864e5) === 1 ? run + 1 : 1;
-    best = Math.max(best, run); prev = t;
-  }
-  return { now, best };
-}
+const streaks = () => rewards.streaks(daily, dayKey());
+/** Rewards are worked out from results, so look again whenever there's a new one. */
+const standingNow = () => rewards.standing(daily, bosses, dayKey());
+let standing = standingNow();
+const owned = (kind, v) => !rewards.UNLOCKS.some((u) => u.id === `${kind}:${v}`) || standing.open.includes(`${kind}:${v}`);
 const bestTime = (level, type) => records.reduce((b, r) => (r.d === level && (!type || r.v === type) && r.t < b ? r.t : b), Infinity);
 
 // ---------------------------------------------------------------- feedback
@@ -158,6 +156,7 @@ function applyTheme() {
   root.dataset.theme = S.theme === 'auto' ? (darkQuery.matches ? 'night' : 'day') : S.theme;
   root.dataset.accent = S.accent;
   root.classList.toggle('still', !S.motion);
+  fx.confetti(S.confetti);
   $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
 }
 darkQuery.addEventListener('change', applyTheme);
@@ -212,7 +211,7 @@ const TYPE_ART = {
 const typeArt = (id) => `<svg class="type-art" viewBox="0 0 100 50" aria-hidden="true">${TYPE_ART[id]()}</svg>`;
 
 const sceneName = (id) => SCENES[id]?.name || '';
-const titleOf = (x) => (x.kind === 'photo' ? 'Your photo' : x.kind === 'made' ? 'From a friend' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? 'First picture' : levelById(x.level).name);
+const titleOf = (x) => (x.kind === 'boss' ? bossOf(x.date).name : x.kind === 'photo' ? 'Your photo' : x.kind === 'made' ? 'From a friend' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? (x.type === 'classic' ? 'First picture' : `How ${typeById(x.type).name} works`) : levelById(x.level).name);
 const thumbOf = (x) => (x.kind === 'photo' ? `<img class="thumb" src="${x.images[0]}" alt="">` : x.type === 'odd' ? `<span class="thumb plain">${typeArt('odd')}</span>` : thumb(x.spec));
 const kinds = (act, now, opts = TYPES) => `<div class="seg grid" role="group" aria-label="Type of game">${opts.map((v) => `<button data-act="${act}" data-v="${v.id}" aria-pressed="${now === v.id}">${v.name}</button>`).join('')}</div>`;
 const progress = (x) => `${x.found.length} of ${x.goal}`;
@@ -231,12 +230,24 @@ function shareDayButton(k) {
   const n = resultsOn(k).length;
   return n ? `<button class="btn wide" data-act="shareDay" data-k="${k}">${icon('share')}Share ${k === dayKey() ? 'today’s' : 'that day’s'} ${n > 1 ? 'results' : 'result'}</button>` : '';
 }
+/** The day's Easy, Medium and Hard in one type, on the day itself. */
+function hatLine(k, type) {
+  const got = rewards.hatOn(daily, k, type);
+  if (got.length === 3) return `<button class="btn wide" data-act="shareHat" data-k="${k}" data-v="${type}">🎩 Share your hat-trick</button>`;
+  return k === dayKey() ? `<p class="hintline">🎩 Finish Easy, Medium and Hard today for a hat-trick.${got.length ? ` ${got.length} of 3 so far.` : ''}</p>` : '';
+}
+/** The way into a type's own easy first picture. It stands out until they've finished one. */
+function lessonLink(type) {
+  const { name } = typeById(type);
+  return type !== 'classic' && !records.some((r) => r.v === type) ? `<button class="row card learn" data-act="tour" data-v="${type}">${icon('tabTips')}<span class="grow"><strong>New to ${name}?</strong><span>Learn it on a very easy one.</span></span><span class="end">Show me</span></button>`
+    : type !== 'classic' ? `<button class="text-btn" data-act="tour" data-v="${type}">How ${name} works</button>` : '';
+}
 function typeSheet(type) {
   const t = typeById(type), k = dayKey();
   prefs.type = type; savePrefs();
   openSheet(sheetHead(t.name) + `<p class="hintline top">${t.blurb}</p>
-    ${levelBoxes(type)}<p class="hintline">Your first go at each level every day is its daily, the same one everybody gets.</p>
-    ${levelsFor(type).every((l) => dailyWaiting(type, l.id)) ? '' : `<h3>Today’s ${t.name}</h3>${levelBoxes(type, k)}`}${shareDayButton(k)}`);
+    ${records.some((x) => x.v === type) ? '' : lessonLink(type)}${levelBoxes(type)}<p class="hintline">Your first go at each level every day is its daily, the same one everybody gets.</p>
+    ${levelsFor(type).every((l) => dailyWaiting(type, l.id)) ? '' : `<h3>Today’s ${t.name}</h3>${levelBoxes(type, k)}`}${shareDayButton(k)}${hatLine(k, type)}${records.some((x) => x.v === type) ? lessonLink(type) : ''}`);
 }
 
 /** Today's picture for the big button: the type and level they last played, or the next one up that isn't done. */
@@ -255,7 +266,8 @@ function viewHome() {
   ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${thumbOf(cur)}<span class="grow"><strong>Carry on</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${typeById(cur.type).name}` : cur.kind === 'normal' ? typeById(cur.type).name : titleOf(cur)}</span><span class="num">${progress(cur)} found</span></span>${icon('play')}</button>` : ''}
   ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length - 1, 'other picture')} on the go</button>` : ''}
   <button class="hero" data-act="playToday">${picture(pick.type, pick.spec)}${st ? `<span class="flame" role="img" aria-label="${plural(st, 'day')} in a row">${icon('flame')}${st}</span>` : ''}
-    <span class="hero-text"><strong>Today’s picture</strong><span>${typeById(pick.type).name}, ${levelById(pick.level).name}${n ? `. ${n} done today` : ''}</span></span><span class="hero-go">${icon('play')}Play</span></button>`) + `
+    <span class="hero-text"><strong>Today’s picture</strong><span>${typeById(pick.type).name}, ${levelById(pick.level).name}${n ? `. ${n} done today` : ''}</span></span><span class="hero-go">${icon('play')}Play</span></button>
+  ${reviewCard()}${bossCard()}`) + `
   <h2 class="section">Pick a game</h2>
   <div class="types">${TYPES.map((t) => `<button data-act="type" data-v="${t.id}">${typeArt(t.id)}<strong>${t.name}</strong><span>${t.blurb}</span></button>`).join('')}</div>
   <h2 class="section">Make your own</h2>
@@ -263,22 +275,102 @@ function viewHome() {
   ${standalone() ? '' : `<button class="text-btn wide" data-act="install">Install ${NAME} to play full screen and offline</button>`}`;
 }
 
+// ---- the weekly boss
+
+const openBoss = (k) => games.find((x) => x.kind === 'boss' && x.date === k);
+const health = (x) => Math.round(100 - (x.found.length / x.goal) * 100);
+function bossCard() {
+  const b = bossOf(bossDay()), r = bosses[b.k], open = openBoss(b.k);
+  return `<button class="row card boss" data-act="boss"><span class="face" aria-hidden="true">${b.face}</span><span class="grow"><strong>${b.name}</strong><span>${r ? `Beaten in ${fmt(r.t)}. A new boss comes on Sunday.` : open ? `${health(open)}% health left` : `This week’s boss. ${levelById(b.level).name} ${typeById(b.type).name}.`}</span></span>${icon(r ? 'tick' : 'next')}</button>`;
+}
+function playBoss(again) {
+  const b = bossOf(bossDay()), open = openBoss(b.k);
+  if (!again && bosses[b.k]) return bossResult(b.k);
+  if (open) { g = open; return enterGame(); }
+  openGame(b.spec, { kind: 'boss', date: b.k, replay: !!bosses[b.k] });
+}
+function bossResult(k) {
+  const b = bossOf(k), r = bosses[k];
+  openSheet(`<div class="result"><p class="face big" aria-hidden="true">${b.face}</p><h2>${b.name}, beaten</h2><p class="time num">${fmt(r.t)}</p><p>${howItWent(r.m, r.h, r.p)}</p>${marksHTML(r.marks, b.type)}
+    <div class="stack"><button class="btn primary" data-act="shareBoss" data-k="${k}">${icon('share')}Share result</button><div class="duo">${k === bossDay() ? '<button class="btn" data-act="bossAgain">Play again</button>' : ''}<button class="btn" data-act="closeSheet">Done</button></div></div></div>`);
+  rainOn(makePuzzle(b.spec), k);
+}
+function shareBoss(k) {
+  const b = bossOf(k), r = bosses[k];
+  if (r) share([`${NAME} weekly boss, ${shortDay(k)}`, `${b.face} ${b.name}, beaten in ${fmt(r.t)}`, scoreLine({ ...r, type: b.type }), '', emojiRows(r.marks, b.type), '', `${baseURL()}#boss`].join('\n'));
+}
+
+// ---- trophies
+
+const CUP = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
+const monthName = (m, how = { month: 'long' }) => fromKey(`${m}-01`).toLocaleDateString(undefined, how);
+const cup = (c) => `<span class="cup ${c || 'none'}">${icon('cup')}</span>`;
+function shelf() {
+  const now = dayKey().slice(0, 7), cur = standing.trophies.find((t) => t.month === now) || { month: now, days: 0, next: 10, nextCup: 'bronze', cup: '' }, got = standing.trophies.filter((t) => t.cup && t.month !== now).reverse();
+  return `<h2 class="section">Trophies <small>${standing.cups}</small></h2>
+  <div class="row card">${cup(cur.cup)}<span class="grow"><strong>${monthName(cur.month)}</strong><span>${plural(cur.days, 'day')} played. ${cur.next ? `${cur.next} more for ${CUP[cur.nextCup].toLowerCase()}.` : 'That’s every single day.'}</span></span></div>
+  ${got.length ? `<ul class="shelf">${got.map((t) => `<li>${cup(t.cup)}<strong>${monthName(t.month, { month: 'short', year: '2-digit' })}</strong><span>${t.days} days</span></li>`).join('')}</ul>` : ''}
+  <p class="hintline">Finish a daily on 10 days of a month for bronze, 20 for silver, and every day for gold.</p>
+  <h2 class="section">Unlocked <small>${standing.open.length} of ${rewards.UNLOCKS.length}</small></h2>
+  <ul class="badges unlocks">${rewards.UNLOCKS.map((u) => `<li class="${standing.open.includes(u.id) ? 'got' : ''}">${icon(standing.open.includes(u.id) ? 'tick' : 'lock')}<span><strong>${u.name}</strong><span>${u.how}</span></span></li>`).join('')}</ul>`;
+}
+/** Everything a win has just earned, for the result page. */
+function earned(before, after) {
+  const out = [], mon = dayKey().slice(0, 7), was = before.trophies.find((t) => t.month === mon)?.cup, now = after.trophies.find((t) => t.month === mon);
+  if (now?.cup && now.cup !== was) out.push({ art: cup(now.cup), name: `${CUP[now.cup]} trophy`, how: `${plural(now.days, 'day')} played in ${monthName(mon)}` });
+  if (after.streak.savers > before.streak.savers) out.push({ art: icon('shield'), name: 'Streak saver', how: 'If you miss a day, this keeps your streak going' });
+  for (const u of rewards.UNLOCKS) if (after.open.includes(u.id) && !before.open.includes(u.id)) out.push({ art: icon('tick'), name: `${u.name} unlocked`, how: 'Pick it in Settings, under Look and feel' });
+  return out;
+}
+
+// ---- year in review
+
+/** From Boxing Day until 7 January, the home page offers the year that's ending. */
+function reviewCard() {
+  const now = new Date(), m = now.getMonth(), d = now.getDate(), year = m === 0 && d <= 7 ? now.getFullYear() - 1 : m === 11 && d >= 26 ? now.getFullYear() : 0;
+  return year && yearsPlayed(records).includes(year) ? `<button class="row card review" data-act="review" data-y="${year}">${icon('tabStats')}<span class="grow"><strong>Your ${year} in pictures</strong><span>See your year, and share it.</span></span>${icon('next')}</button>` : '';
+}
+let shown = null; // the picture of their year that's on show, ready to share the moment it's tapped
+async function reviewSheet(year) {
+  const all = yearsPlayed(records), y = yearIn(year, records, daily), now = new Date();
+  openSheet(sheetHead(`Your ${year}`) + `${all.length > 1 ? `<div class="seg" role="group" aria-label="Year">${all.slice(0, 4).map((v) => `<button data-act="review" data-y="${v}" aria-pressed="${v === year}">${v}</button>`).join('')}</div>` : ''}
+    <div class="poster" id="poster"><canvas width="${WIDTH}" height="${HEIGHT}" role="img" aria-label="${esc(spoken(y, fmt))}"></canvas></div>
+    <div class="stack"><button class="btn primary" data-act="sharePoster" disabled>${icon('share')}Share picture</button>${animated() ? '<button class="btn" data-act="replayPoster">Play it again</button>' : ''}</div>
+    <p class="hintline">Counts what’s saved on this device.</p>`, () => { if (shown?.url) URL.revokeObjectURL(shown.url); shown = null; });
+  const box = $('#poster'), mine = (shown = {}), names = [firstDog(), 'teapot', 'hedgehog', 'mug', 'kite', 'tulip'];
+  const opts = { hue: +getComputedStyle(document.documentElement).getPropertyValue('--hue') || 84, fmt, site: location.host, soFar: year === now.getFullYear() && (now.getMonth() < 11 || now.getDate() < 26), pictures: await fx.stamps(names.map((n) => solo(n)), 400) };
+  if (!box.isConnected) return;
+  mine.play = () => { const old = $('canvas', box), fresh = old.cloneNode(); old.replaceWith(fresh); playPoster(fresh, y, opts, animated()); };
+  mine.play();
+  const blob = await poster(y, opts);
+  if (!box.isConnected || !blob) return;
+  Object.assign(mine, { file: new File([blob], `spottydiff-${year}.png`, { type: 'image/png' }), url: URL.createObjectURL(blob) });
+  $('[data-act=sharePoster]').disabled = false;
+}
+async function sharePoster() {
+  const { file, url } = shown;
+  if (navigator.canShare?.({ files: [file] })) { try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = url; a.download = file.name; a.click();
+  toast('Picture saved.');
+}
+
 function viewDaily() {
   const now = new Date(), today = dayKey(), type = prefs.type;
   day = day && day <= today ? day : today;
   month ||= new Date(now.getFullYear(), now.getMonth(), 1);
-  const y = month.getFullYear(), m = month.getMonth(), lead = (new Date(y, m, 1).getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate(), s = streaks();
+  const y = month.getFullYear(), m = month.getMonth(), lead = (new Date(y, m, 1).getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate(), s = streaks(), saved = new Set(s.saved);
   let cells = '<i></i>'.repeat(lead);
   for (let d = 1; d <= days; d++) {
     const k = dayKey(new Date(y, m, d)), rs = resultsOn(k), open = games.some((x) => x.kind === 'daily' && x.date === k);
-    cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''} aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} finished` : open ? ', in progress' : ''}">${d}</button>`;
+    cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${saved.has(k) ? 'saver' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''} aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} finished` : open ? ', in progress' : ''}${saved.has(k) ? ', streak saved' : ''}">${d}</button>`;
   }
   const nextOff = y === now.getFullYear() && m === now.getMonth();
   app.innerHTML = pageHead('Daily') + `
   <div class="day-head"><p>${day === today ? 'Today' : 'Looking back at'}</p><h2>${niceDay(day)}</h2></div>
   ${kinds('typePick', type)}<p class="hintline">${typeById(type).blurb}</p>${levelBoxes(type, day)}
-  ${shareDayButton(day)}
+  ${shareDayButton(day)}${hatLine(day, type)}${lessonLink(type)}
   <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies finished</dt><dd>${Object.keys(daily).reduce((a, k) => a + resultsOn(k).length, 0)}</dd></div></dl>
+  <div class="row card savers">${icon('shield')}<span class="grow"><strong>${plural(s.savers, 'streak saver')}</strong><span>${s.savers ? 'Used by itself if you miss a day.' : 'Keeps your streak going if you miss a day.'} ${s.toSaver ? `${plural(s.toSaver, 'more day')} in a row earns ${s.savers ? 'another' : 'one'}.` : 'That’s the most you can hold.'}</span></span></div>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button class="icon-btn" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('next')}</button></div>
   <div class="cal"><b>M</b><b>T</b><b>W</b><b>T</b><b>F</b><b>S</b><b>S</b>${cells}</div>
   <p class="hintline">Everyone gets the same pictures each day. Finish any one of them on the day to keep your streak going. Tap a date to play one you missed.</p>`;
@@ -295,6 +387,8 @@ function viewStats() {
   }).join('')}</tbody></table>
   <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${typeById(r.v).name}, ${levelById(r.d).name}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.s ? `, ${sceneName(r.s)}` : ''}${r.m ? `, ${plural(r.m, 'wrong tap')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}<button class="icon-btn" data-act="shareRecord" data-n="${records.indexOf(r)}" aria-label="Share this ${levelById(r.d).name}">${icon('share')}</button></li>`).join('')}</ul>`
     : '<p class="empty">Nothing here yet. Finish a picture and it’ll show up.</p>'}
+  ${records.length ? `<button class="btn wide" data-act="review">Your ${yearsPlayed(records)[0]} in pictures</button>` : ''}
+  ${shelf()}
   <h2 class="section">Badges <small>${Object.keys(badges).length} of ${BADGES.length}</small></h2>
   <ul class="badges">${BADGES.map((b) => `<li class="${badges[b.id] ? 'got' : ''}">${spots(badges[b.id] ? 7 : 0, !!badges[b.id])}<span><strong>${b.name}</strong><span>${b.how}</span></span></li>`).join('')}</ul>`;
 }
@@ -319,19 +413,20 @@ function viewTips() {
   ${weak.length ? `<h2 class="section first">The ones that catch you out</h2><div class="tiplist">${weak.map((w) => row(kindOf(w.kind), `${plural(w.n, 'hint')} so far`)).join('')}</div>` : ''}
   <h2 class="section ${weak.length ? '' : 'first'}">What can change</h2><p class="hintline top">Tap one to practise it.</p>
   <div class="tiplist">${KINDS.map((k) => row(k, TIPS[k.id])).join('')}</div>
+  <h2 class="section">How each game works</h2><p class="hintline top">A very easy picture that shows you what to do.</p>
+  <div class="tiplist">${TYPES.map((t) => `<button class="tip" data-act="tour" data-v="${t.id}" aria-label="Learn ${t.name}"><span class="demo">${typeArt(t.id)}</span><span class="grow"><strong>${t.name}</strong><span>${t.blurb}</span></span>${icon('play')}</button>`).join('')}</div>
   <h2 class="section">Good to know</h2><ul class="tips">
     <li>Tap a difference in either picture. It doesn’t have to be exact.</li>
     <li>Pinch to zoom in, and both pictures move together.</li>
     <li>Cross your eyes slightly so the two pictures slide into one. Whatever’s different seems to shimmer.</li>
     <li>The first <strong>Hint</strong> only shows you where to look. It’s free, but it turns that one blue in your result.</li>
     <li>In <strong>Hidden hounds</strong>, look for ears and noses sticking out from behind things. Cats and foxes don’t count.</li>
-    <li>With a keyboard: arrows to move, Enter to tap, + and − to zoom, H for a hint, S to swap pictures.</li></ul>
-  <button class="btn wide" data-act="tour">Play the first picture again</button>`;
+    <li>With a keyboard: arrows to move, Enter to tap, + and − to zoom, H for a hint, S to swap pictures.</li></ul>`;
 }
 
 // -------------------------------------------------------------------- game
 
-const TOUR = { seed: 'hello', scene: 'kitchen' };
+const TOUR = LESSONS.classic.spec;
 const seedNow = () => Math.random().toString(36).slice(2, 9);
 /** The next scene for a new game. Every scene comes round once before any comes back. */
 function nextScene(type) {
@@ -352,8 +447,19 @@ function openGame(spec, extra = {}) {
   g = { id: `${Date.now()}${Math.floor(Math.random() * 1e4)}`, kind: 'normal', type: spec.type || 'classic', level: spec.level, spec, ...zero(), ...extra };
   puzzle ||= picturesFor(g);
   g.goal = goalOf(puzzle);
+  g.ghost = g.beat ? { t: g.beat.t, pace: g.beat.pace || null, friend: true } : g.kind === 'normal' || (g.kind === 'daily' && !g.replay) ? myGhost(g.type, g.level) : null;
   enterGame(true);
 }
+/** The best game so far of this kind, to race against. */
+function myGhost(type, level) {
+  const t = bestTime(level, type), kept = ghosts[slot(type, level)];
+  if (t === Infinity || t < 1) return null;
+  if (kept?.t === t) return kept;
+  const best = records.find((r) => r.v === type && r.d === level && r.t === t), film = best?.id && replays.find((x) => x.id === best.id);
+  return { t, pace: film ? rewards.paceOf(film.log, t) : null };
+}
+/** Dailies and bosses get the big animations. */
+const big = () => g.kind === 'daily' || g.kind === 'boss';
 let clockFrom = 0; // the clock waits for the picture to be set out
 function enterGame(fresh) {
   hint = null; paused = false; busy = false; won = null;
@@ -364,7 +470,7 @@ function enterGame(fresh) {
   go('game');
   saveGame();
   keepAwake();
-  if (fresh && animated() && board) clockFrom = performance.now() + fx.deal(board.panes, g.kind === 'daily');
+  if (fresh && animated() && board) clockFrom = performance.now() + fx.deal(board.panes, big());
 }
 /** The first picture of a kind each day is its daily. After that they're ordinary ones. */
 const newGame = (type, level) => (dailyWaiting(type, level) ? playDaily(dayKey(), type, level) : openGame({ type, level, seed: seedNow(), ed: latestEdition(), scene: nextScene(type) }));
@@ -386,7 +492,7 @@ function viewGame() {
   <header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>${titleOf(g)}</strong><span id="sub"></span></div>
     <button class="clock num" id="clock" data-act="pause" ${S.timer || g.beat ? '' : 'hidden'}></button>
-    <button class="icon-btn" data-act="menu" aria-label="Game menu">${icon('more')}</button></header>
+    <button class="icon-btn" data-act="menu" aria-label="Game menu">${icon('more')}</button><div class="race ${g.kind === 'boss' ? 'health' : ''}" id="race" role="img" hidden><i></i><b aria-hidden="true">${g.kind === 'boss' ? bossOf(g.date).face : '👻'}</b></div></header>
   <div class="board-wrap"><div class="board" id="board"></div><button id="cover" data-act="pause" hidden>${icon('play')}<strong>Paused</strong><span>Tap to carry on</span></button></div>
   <div class="tray"><div class="pips" id="pips" role="img"></div>
     <div class="tools" id="tools">${odd ? '' : `<button class="tool" data-act="zoomOut" aria-label="Zoom out">${icon('minus')}</button><button class="tool" data-act="zoomIn" aria-label="Zoom in">${icon('plus')}</button>`}
@@ -411,6 +517,7 @@ function paint(fresh = -1) {
   if (board) { board.rings(ringList(), fresh); board.spot(hint?.area && !g.done ? hint.area : null); if (g.done) board.lights(); }
   const bits = [], pips = $('#pips'), how = g.found.map((f) => (f.how ? 'helped' : 'got'));
   if (g.kind === 'daily') bits.push(shortDay(g.date));
+  if (g.kind === 'boss') bits.push(levelById(g.level).name);
   if (g.kind === 'practice') bits.push(kindOf(g.spec.only).name); else if (puzzle.scene) bits.push(sceneName(puzzle.scene)); else if (g.type === 'odd') bits.push('Odd one out');
   if (g.beat) bits.push(`Beat ${fmt(g.beat.t)}`);
   if (S.limit && !g.noLimit && !g.done) bits.push(`${g.misses} of ${S.limit} wrong taps`);
@@ -425,13 +532,21 @@ function paint(fresh = -1) {
   box.hidden = !hint && !stop;
   $('.game').toggleAttribute('data-hint', !!hint || !!stop);
   if (hint) paintHint(); else if (stop) box.innerHTML = `<p class="say" aria-live="polite">${stop}</p>`;
-  tickLabel();
+  tickLabel(); race();
 }
-/** The first picture has a few words to go with it. */
-function tourSays() {
-  if (g.kind !== 'tour') return '';
-  const n = g.found.length;
-  return n === 0 ? `These two are nearly the same, but ${g.goal} things are different. Tap one when you see it, in either picture.` : n === 1 ? `That’s it! ${left()} to go. Pinch to zoom in if you want a closer look.` : n === 2 ? 'Nicely spotted. If you get stuck, Hint will show you where to look.' : '';
+/** The first picture of each game has a few words to go with it. */
+const tourSays = () => (g.kind === 'tour' && LESSONS[g.type].says[g.found.length] || '').replace('{n}', g.goal).replace('{left}', left());
+/** The line under the title: how far you are, and how far the ghost was by now. For a boss, its health. */
+function race() {
+  const el = $('#race'), boss = g.kind === 'boss';
+  if (!el) return;
+  el.hidden = g.done || !(boss || (g.ghost && (g.ghost.friend || (S.ghost && S.timer))));
+  if (el.hidden) return;
+  const me = Math.round((g.found.length / g.goal) * 100), them = boss ? health(g) : Math.round(rewards.ghostAt(g.ghost, g.t) * 1000) / 10, key = `${me} ${them}`;
+  if (el._s === key) return;
+  el._s = key;
+  el.style.setProperty('--me', `${boss ? them : me}%`); el.style.setProperty('--them', `${them}%`);
+  el.setAttribute('aria-label', boss ? `${them}% health left` : `You’ve found ${me}%. ${g.ghost.friend ? 'Your friend' : 'Your best game'} was at ${Math.round(them)}% by now.`);
 }
 
 function tapped({ x, y, near, px, py }) {
@@ -564,16 +679,17 @@ function flick(n) {
 // ---- finishing
 
 // Practice, photos, revealed and repeated pictures stay out of the stats.
-const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || g.kind === 'daily');
+const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || big());
 function win() {
   g.done = true; hint = null; won = null;
   dropGame(g.id); hideToast();
   board?.whole(); paint(g.found.length - 1);
-  const grand = g.kind === 'daily' && !g.revealed && animated(), cheer = () => { buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11); };
+  const grand = big() && !g.revealed && animated(), cheer = () => { buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11); };
   if (!grand) cheer();
   const t = Math.floor(g.t), marks = marksOf(g.log);
-  let note = '', fresh = [];
-  if (!g.revealed && ['normal', 'daily', 'challenge'].includes(g.kind) && g.type !== 'odd') {
+  let note = '', fresh = [], hat = false;
+  const before = standing;
+  if (!g.revealed && ['normal', 'daily', 'challenge', 'boss'].includes(g.kind) && g.type !== 'odd') {
     const { id, type, level, spec, log, goal } = g;
     replays = [{ id, type, level, spec, log, goal, t }, ...replays.filter((x) => x.id !== id)].slice(0, 15);
     save('replays', replays);
@@ -583,68 +699,88 @@ function win() {
   if (ranked()) {
     const prev = bestTime(g.level, g.type), rec = { id: g.id, d: g.level, v: g.type, t, m: g.misses, h: g.hints, p: looksOf(g.log), b: marks.join(''), at: Date.now(), ...(puzzle.scene ? { s: puzzle.scene } : {}), ...(g.kind === 'daily' ? { k: g.date } : {}) };
     records.push(rec); records = records.slice(-2000); save('records', records);
-    if (g.kind === 'daily' && !solvedOn(g.date, g.type, g.level)) { (daily[g.date] ||= {})[slot(g.type, g.level)] = { t, on: g.date === dayKey(), m: rec.m, h: rec.h, p: rec.p, marks }; save('daily', daily); }
+    if (g.kind === 'daily' && !solvedOn(g.date, g.type, g.level)) { (daily[g.date] ||= {})[slot(g.type, g.level)] = { t, on: g.date === dayKey(), m: rec.m, h: rec.h, p: rec.p, marks }; save('daily', daily);
+      hat = g.date === dayKey() && rewards.HAT.includes(g.level) && rewards.hatOn(daily, g.date, g.type).length === 3; }
+    if (g.kind === 'boss' && !bosses[g.date]) { bosses[g.date] = { t, m: rec.m, h: rec.h, p: rec.p, marks }; save('bosses', bosses); }
+    if (t > 0 && t <= bestTime(g.level, g.type)) { const pace = rewards.paceOf(g.log, t); if (pace) { ghosts[slot(g.type, g.level)] = { t, pace }; save('ghosts', ghosts); } }
+    standing = standingNow();
     note = prev === Infinity ? `Your first ${levelById(g.level).name} ${typeById(g.type).name}.` : t < prev ? `A new best, ${fmt(prev - t)} quicker than before.` : `Your best is ${fmt(prev)}.`;
-    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.level), streak: streaks().now, dogs: prefs.dogs || 0, types: new Set(records.map((x) => x.v)).size, places: new Set(records.map((x) => x.s).filter(Boolean)).size,
+    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.level), streak: streaks().now, hat, bosses: standing.bosses, dogs: prefs.dogs || 0, types: new Set(records.map((x) => x.v)).size, places: new Set(records.map((x) => x.s).filter(Boolean)).size,
       sweep: g.kind === 'daily' && levelsFor(g.type).every((l) => solvedOn(g.date, g.type, l.id)) };
     fresh = BADGES.filter((b) => !badges[b.id] && b.ok(sum));
     fresh.forEach((b) => (badges[b.id] = Date.now()));
     if (fresh.length) save('badges', badges);
+    fresh = [...(hat ? [{ art: '<span class="face">🎩</span>', name: 'Hat-trick!', how: 'Easy, Medium and Hard, all in one day' }] : []), ...earned(before, standing), ...fresh];
   }
   const mine = g, items = puzzle.pic ? puzzle.pic.items : (puzzle.rounds || []).map((r) => r.item), cast = dice(g.id).shuffle(items).slice(0, 10);
   const pictures = grand ? fx.stamps(cast.map((i) => solo(i.t, i))) : Promise.resolve([]);
-  const result = async () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh, pictures: await pictures }; paint(); resultSheet(grand); };
+  const result = async () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh, hat, stuck: ['tour', 'practice'].includes(g.kind) || g.revealed ? null : stuckMoments(g.log, 1)[0], pictures: await pictures }; paint(); resultSheet(grand); };
   if (!grand) { if (animated() && board) fx.wave(board.panes); setTimeout(result, animated() ? 1000 : 150); return; }
   setTimeout(async () => {
     const p = await pictures;
     if (g !== mine || view !== 'game') return;
     const panes = board ? board.panes : [$('#board')], places = board ? g.found.map((f) => board.onScreen(puzzle.changes[f.n].box)) : [...document.querySelectorAll('.odd')].slice(0, 9).map((c) => { const r = c.getBoundingClientRect(); return [[r.x + r.width / 2, r.y + r.height / 2]]; });
-    fx.celebrate(panes, places, p, { ready: result, burst: cheer, step: (k) => { buzz(12); tone([SCALE[Math.min(k, SCALE.length - 1)]], 0.16); } });
+    const show = { hats: hat, ready: result, burst: cheer, step: (k) => { buzz(12); tone([SCALE[Math.min(k, SCALE.length - 1)]], 0.16); } };
+    if (g.kind === 'boss') fx.slay(panes, places, p, bossOf(g.date).face, show); else fx.celebrate(panes, places, p, show);
   }, 380);
 }
 
-const FACES = { dog: ['🐶', '💡', '🙈', '👀'], other: ['🟢', '🟡', '🔴', '🔵'] };
+const FACES = { dog: ['🐶', '💡', '🙈', '👀'], spots: ['🟢', '🟡', '🔴', '🔵'], hearts: ['💚', '💛', '❤️', '💙'], fruit: ['🍏', '🍋', '🍎', '🫐'] };
+const faces = (type) => FACES[type === 'dog' ? 'dog' : S.marks] || FACES.spots;
 /** Spoiler-free: one emoji for each thing, in the order they were found. */
 function emojiRows(marks, type) {
-  const f = FACES[type] || FACES.other, all = marks.map((m) => f[m]), wide = all.length > 8 ? 6 : all.length > 5 ? 4 : 5;
+  const f = faces(type), all = marks.map((m) => f[m]), wide = all.length > 8 ? 6 : all.length > 5 ? 4 : 5;
   return Array.from({ length: Math.ceil(all.length / wide) }, (_, r) => all.slice(r * wide, (r + 1) * wide).join('')).join('\n');
 }
-const legend = (type, marks) => { const f = FACES[type] || FACES.other, says = ['spotted', 'with a hint', 'after a wrong tap', 'after a free look']; return [0, 3, 1, 2].filter((k) => !k || marks.includes(k)).map((k) => `${f[k]} ${says[k]}`).join(', '); };
+const legend = (type, marks) => { const f = faces(type), says = ['spotted', 'with a hint', 'after a wrong tap', 'after a free look']; return [0, 3, 1, 2].filter((k) => !k || marks.includes(k)).map((k) => `${f[k]} ${says[k]}`).join(', '); };
 
 const howItWent = (m, h, p) => `${m ? plural(m, 'wrong tap') : 'No wrong taps'}, ${h ? plural(h, 'hint') : 'no hints'}${p ? `, ${plural(p, 'free look')}` : ''}.`;
 const marksHTML = (marks, type) => `<pre class="emoji" aria-label="How each one went">${emojiRows(marks, type)}</pre><p class="hintline">${legend(type, marks)}</p>`;
 /** The result page for a daily finished earlier, from what was saved at the time. */
-async function dailyResult(k, type, level) {
+function dailyResult(k, type, level) {
   const r = solvedOn(k, type, level), id = records.find((x) => x.k === k && x.v === type && x.d === level)?.id, film = id && replays.some((x) => x.id === id);
   const btn = (act, text, main = '', more = '') => `<button class="btn ${main}" data-act="${act}" data-k="${k}" data-v="${type}" data-d="${level}" ${more}>${text}</button>`;
   const again = btn('againDaily', openDaily(k, type, level) ? 'Carry on' : 'Play again'), done = btn('closeSheet', 'Done');
   openSheet(`<div class="result"><h2>${typeById(type).name}, ${levelById(level).name}</h2><p>${niceDay(k)}</p>
     <p class="time num">${fmt(r.t)}</p><p>${howItWent(r.m, r.h, r.p)}</p>${r.marks?.length ? marksHTML(r.marks, type) : ''}
     <div class="stack">${btn('shareDaily', `${icon('share')}Share result`, 'primary')}${film ? `<div class="duo">${btn('replayDaily', 'Watch it back', '', `data-id="${id}"`)}${again}</div>${done}` : `<div class="duo">${again}${done}</div>`}</div></div>`);
+  rainOn(makePuzzle(dailySpec(k, type, level)), `${k}${level}`);
+}
+/** Confetti behind an old result, with things from its picture. */
+async function rainOn(p, seed) {
   if (!animated()) return;
-  const mine = $('.result', sheet), p = makePuzzle(dailySpec(k, type, level)), items = p.pic ? p.pic.items : p.rounds.map((x) => x.item);
-  const pictures = await fx.stamps(dice(`${k}${level}`).shuffle(items).slice(0, 10).map((i) => solo(i.t, i)));
+  const mine = $('.result', sheet), items = p.pic ? p.pic.items : p.rounds.map((x) => x.item);
+  const pictures = await fx.stamps(dice(seed).shuffle(items).slice(0, 10).map((i) => solo(i.t, i)));
   if (mine.isConnected) fx.rain(sheet, pictures);
 }
 
+/** Whatever took them longest, a look at the moment, and a way to practise it. */
+function stuckCard({ at, wait, change, hinted }) {
+  const k = g.type === 'odd' ? puzzle.rounds[change].change.k : puzzle.changes[change].k, kind = kindOf(k), film = replays.some((x) => x.id === g.id);
+  if (!kind && !film) return '';
+  return `<div class="won stuck"><span class="grow"><strong>Your longest look</strong><span>One of them took you ${fmt(wait)}${hinted ? ' and a hint' : ''}. ${kind?.says || (g.type === 'dog' ? 'That dog was well hidden.' : '')}</span>
+    <span class="duo">${film ? `<button class="btn small" data-act="seeStuck" data-n="${at + 1}">See it</button>` : ''}${kind ? `<button class="btn small" data-act="practise" data-k="${k}">Practise these</button>` : ''}</span></span></div>`;
+}
+
 function resultSheet(grand) {
-  const { note, fresh } = won, { kind, type } = g, name = kind === 'photo' || kind === 'made' ? '' : levelById(g.level).name, marks = marksOf(g.log), tip = weakest(coach, 1)[0];
+  const { note, fresh, stuck, hat } = won, { kind, type } = g, name = kind === 'photo' || kind === 'made' ? '' : levelById(g.level).name, marks = marksOf(g.log), tip = weakest(coach, 1)[0];
   const btn = (act, text, main, data = '', ic = '') => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${data}>${ic ? icon(ic) : ''}${text}</button>`, sharing = (text, main) => (g.revealed ? '' : btn('shareResult', text, main, '', 'share'));
-  const buttons = kind === 'practice' ? [btn('practise', 'Try another', 1, `data-k="${g.spec.only}"`), sharing('Share')]
-    : kind === 'daily' ? [sharing('Share result', 1), btn('moreDaily', g.date === dayKey() ? 'Today’s other pictures' : 'More from that day')]
+  const buttons = kind === 'boss' ? [bosses[g.date] ? sharing('Share result', 1) : ''] : kind === 'practice' ? [btn('practise', 'Try another', 1, `data-k="${g.spec.only}"`), sharing('Share')]
+    : kind === 'daily' ? [sharing('Share result', 1), hat ? btn('shareHat', '🎩 Share your hat-trick', 0, `data-k="${g.date}" data-v="${type}"`) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other pictures' : 'More from that day')]
       : g.beat && !g.revealed ? [sharing('Send your result back', 1), btn('again', 'Another picture')]
-        : kind === 'tour' ? [btn('daily', 'Play today’s picture', 1), dailyWaiting('classic', 'breezy') ? '' : btn('again', 'Another like that'), sharing('Share')]
+        : kind === 'tour' && type !== 'classic' ? [btn('again', `Play a Breezy ${typeById(type).name}`, 1), sharing('Share')]
+          : kind === 'tour' ? [btn('daily', 'Play today’s picture', 1), dailyWaiting('classic', 'breezy') ? '' : btn('again', 'Another like that'), sharing('Share')]
           : kind === 'photo' ? [btn('photo', 'Use another photo', 1), sharing('Share')] : kind === 'made' ? [sharing('Send your result back', 1), btn('make', 'Make one for them')]
             : [btn('again', `Another ${name}`, 1), sharing('Share result')];
-  openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here they are' : type === 'dog' ? 'Good dogs, all of them' : type === 'odd' ? 'All spotted' : 'You found them all'}</h2>
+  openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here they are' : kind === 'boss' ? `${bossOf(g.date).name}, beaten` : type === 'dog' ? 'Good dogs, all of them' : type === 'odd' ? 'All spotted' : 'You found them all'}</h2>
     ${g.revealed ? '<p>This one won’t count in your stats.</p>' : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${howItWent(g.misses, g.hints, looksOf(g.log))}</p>
     ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
     ${marksHTML(marks, type)}`}
-    ${fresh.map((b) => `<div class="won">${spots(7)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
-    ${tip && g.hints && kind !== 'practice' ? `<button class="row card" data-act="practise" data-k="${tip.kind}">${icon('tabTips')}<span class="grow"><strong>Practise ${kindOf(tip.kind).name.toLowerCase()}</strong><span>${plural(tip.n, 'hint')} on these so far</span></span><span class="end">Go</span></button>` : ''}
+    ${fresh.map((b) => `<div class="won">${b.art || spots(7)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
+    ${stuck ? stuckCard(stuck) : tip && g.hints && kind !== 'practice' ? `<button class="row card" data-act="practise" data-k="${tip.kind}">${icon('tabTips')}<span class="grow"><strong>Practise ${kindOf(tip.kind).name.toLowerCase()}</strong><span>${plural(tip.n, 'hint')} on these so far</span></span><span class="end">Go</span></button>` : ''}
     <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
-  if (kind === 'daily' && !g.revealed && animated()) fx.rain(sheet, won.pictures);
+  if (big() && !g.revealed && animated()) fx.rain(sheet, won.pictures);
 }
 
 // ---- watching a finished game back
@@ -707,7 +843,7 @@ setInterval(() => {
   lastTick = now;
   if (!running()) return;
   g.t += Math.min(dt, 2);
-  tickLabel();
+  tickLabel(); race();
   if (++ticks % 20 === 0) saveGame();
 }, 500);
 function tickLabel() {
@@ -806,9 +942,10 @@ async function share(text, url = '') {
   if (navigator.share) { try { await navigator.share(url ? { text, url } : { text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(`${text} ${url}`.trim()); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
 }
+const scoreLine = ({ type, m, h, p, streak = 0 }) => [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', p ? `${faces(type)[3]} ${plural(p, 'free look')}${m || h ? '' : ', no wrong taps, no hints'}` : !m && !h ? '✨ No wrong taps, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  ');
 function resultText({ title, type, level, t, m, h, p, marks, streak = 0, dare = '' }, url) {
   return [title, `${typeById(type).name}${level ? `, ${level}` : ''} in ${fmt(t)}`,
-    [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', p ? `${(FACES[type] || FACES.other)[3]} ${plural(p, 'free look')}${m || h ? '' : ', no wrong taps, no hints'}` : !m && !h ? '✨ No wrong taps, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  '),
+    scoreLine({ type, m, h, p, streak }),
     ...(marks?.length ? ['', emojiRows(marks, type), ''] : ['']), ...(dare ? [dare] : []), url].join('\n');
 }
 const dayTitle = (k) => `${NAME}, ${shortDay(k)}`;
@@ -816,29 +953,35 @@ function shareDaily(k, type, level) {
   const r = solvedOn(k, type, level);
   if (r) share(resultText({ title: dayTitle(k), type, level: levelById(level).name, t: r.t, m: r.m || 0, h: r.h || 0, p: r.p, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily=${k}.${type}.${level}`));
 }
+/** Three results, each with its emoji. */
+function shareHat(k, type) {
+  const st = streaks().now;
+  share([`${NAME} hat-trick 🎩 ${shortDay(k)}`, typeById(type).name, ...(st > 1 && k === dayKey() ? [`🔥 ${st}`] : []), '', ...rewards.HAT.flatMap((d) => { const r = solvedOn(k, type, d); return [`${levelById(d).name} ${fmt(r.t)}`, ...(r.marks?.length ? [r.marks.map((m) => faces(type)[m]).join('')] : [])]; }), '', `${baseURL()}#daily`].join('\n'));
+}
 /** One result shares in full. Several share as a list. */
 function shareDay(k) {
   const all = TYPES.flatMap((v) => levelsFor(v.id).map((l) => ({ v, l, r: solvedOn(k, v.id, l.id) }))).filter((x) => x.r);
   if (all.length < 2) return all[0] && shareDaily(k, all[0].v.id, all[0].l.id);
   const st = all.some((x) => x.r.on) ? streaks().now : 0;
-  share([dayTitle(k), '', ...all.map(({ v, l, r }) => `${v.id === 'dog' ? '🐶' : '👀'} ${v.name}, ${l.name} ${fmt(r.t)} ${[r.m ? `❌ ${r.m}` : '', r.h ? `💡 ${r.h}` : '', r.p ? `${(FACES[v.id] || FACES.other)[3]} ${r.p}` : ''].filter(Boolean).join(' ') || '✨'}`), ...(st > 1 ? [`🔥 ${st}`] : []), '', `${baseURL()}#daily`].join('\n'));
+  share([dayTitle(k), '', ...all.map(({ v, l, r }) => `${v.id === 'dog' ? '🐶' : '👀'} ${v.name}, ${l.name} ${fmt(r.t)} ${[r.m ? `❌ ${r.m}` : '', r.h ? `💡 ${r.h}` : '', r.p ? `${faces(v.id)[3]} ${r.p}` : ''].filter(Boolean).join(' ') || '✨'}`), ...(st > 1 ? [`🔥 ${st}`] : []), '', `${baseURL()}#daily`].join('\n'));
 }
 const gameLink = (spec, extra = '') => `${baseURL()}#p=${[spec.type, spec.level, spec.seed, spec.ed, spec.scene || ''].join('~')}${extra}`;
 function shareResult() {
   const t = Math.max(1, Math.floor(g.t)), marks = marksOf(g.log), level = levelById(g.level)?.name, base = { type: g.type, t, m: g.misses, h: g.hints, p: looksOf(g.log), marks };
   if (g.kind === 'daily') return solvedOn(g.date, g.type, g.level) && !g.replay ? shareDaily(g.date, g.type, g.level) : share(resultText({ ...base, title: dayTitle(g.date), level }, `${baseURL()}#daily=${g.date}.${g.type}.${g.level}`));
+  if (g.kind === 'boss') return shareBoss(g.date);
   if (g.kind === 'photo') return share(resultText({ ...base, title: `${NAME}, from my own photo` }, baseURL()));
   if (g.kind === 'made') return share(resultText({ ...base, title: 'I found all your changes' }, baseURL()));
   if (g.beat) return share(resultText({ ...base, title: t < g.beat.t ? `I beat your ${fmt(g.beat.t)}` : t === g.beat.t ? 'A dead heat' : `You win, by ${fmt(t - g.beat.t)}`, level }, baseURL()));
-  dare({ ...base, level }, g.spec.only ? null : g.spec);
+  dare({ ...base, level }, g.spec.only ? null : g.spec, g.log);
 }
 /** A result with the picture to try, if there's still a copy of it. */
-const dare = (r, spec) => share(resultText({ ...r, title: NAME, dare: !spec ? '' : r.type === 'dog' ? 'Can you find them faster?' : 'Can you beat that?' }, spec ? gameLink(spec, `&c=${r.t}.${r.h}`) : baseURL()));
+const dare = (r, spec, log, pace = rewards.packPace(rewards.paceOf(log, r.t))) => share(resultText({ ...r, title: NAME, dare: !spec ? '' : r.type === 'dog' ? 'Can you find them faster?' : 'Can you beat that?' }, spec ? gameLink(spec, `&c=${r.t}.${r.h}${pace ? `.${pace}` : ''}`) : baseURL()));
 /** One of the recent games on the Stats page. */
 function shareRecord(r) {
   if (r.k && solvedOn(r.k, r.v, r.d)) return shareDaily(r.k, r.v, r.d);
   const film = replays.find((x) => x.id === r.id), marks = r.b ? [...r.b].map(Number) : film && marksOf(film.log);
-  dare({ type: r.v, level: levelById(r.d).name, t: Math.max(1, r.t), m: r.m, h: r.h, p: r.p, marks }, film?.spec);
+  dare({ type: r.v, level: levelById(r.d).name, t: Math.max(1, r.t), m: r.m, h: r.h, p: r.p, marks }, film?.spec, film?.log);
 }
 /** A friend's picture, with their time to beat. The clock waits until you're ready. */
 function challenge(spec, beat) {
@@ -853,6 +996,7 @@ function readHash() {
   if (!h) return;
   try { history.replaceState(null, '', baseURL()); } catch {}
   if (h === 'daily') return go('daily');
+  if (h === 'boss') return playBoss();
   if (h === 'continue') return games[0] && actions.resume({ id: games[0].id });
   const q = new URLSearchParams(h);
   if (q.has('daily')) {
@@ -870,11 +1014,11 @@ function readHash() {
     return;
   }
   if (!q.has('p')) return;
-  const [type, level, seed, ed, scene] = q.get('p').split('~'), [t, hints = 0] = (q.get('c') || '').split('.').map(Number);
+  const [type, level, seed, ed, scene] = q.get('p').split('~'), said = (q.get('c') || '').split('.'), [t, hints = 0] = said.map(Number);
   if (+ed > latestEdition()) return updateFirst();
   if (!typeById(type) || !levelsFor(type).some((l) => l.id === level) || !seed || !(+ed >= 1) || (scene && !SCENES[scene])) return toast('That link is incomplete.');
   const spec = { type, level, seed, ed: +ed, ...(scene ? { scene } : {}) };
-  if (t > 0 && t < 1e5) challenge(spec, { t: Math.floor(t), h: Math.min(99, Math.max(0, Math.floor(hints) || 0)) }); else openGame(spec, { kind: 'challenge' });
+  if (t > 0 && t < 1e5) challenge(spec, { t: Math.floor(t), h: Math.min(99, Math.max(0, Math.floor(hints) || 0)), pace: rewards.unpackPace(said[2]) }); else openGame(spec, { kind: 'challenge' });
 }
 addEventListener('hashchange', readHash);
 
@@ -940,16 +1084,18 @@ function aboutSheet() {
 }
 
 let offlineReady = false;
-const ACCENTS = ['sun', 'coral', 'mint', 'sky', 'lilac'];
+const ACCENTS = ['sun', 'coral', 'mint', 'sky', 'lilac', 'rose', 'teal', 'lime'];
 function settings() {
   const sw = (k, name, note = '') => `<button class="set" role="switch" aria-checked="${!!S[k]}" data-act="toggle" data-k="${k}"><span class="grow">${name}${note ? `<small>${note}</small>` : ''}</span><i class="switch"></i></button>`;
   const pick = (k, name, opts, note = '') => `<div class="set col"><span>${name}${note ? `<small>${note}</small>` : ''}</span><div class="seg" role="group" aria-label="${name}">${opts.map(([v, n]) => `<button data-act="pick" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === String(v)}">${n}</button>`).join('')}</div></div>`;
+  const prizes = (k, name, opts, note = '') => `<div class="set col"><span>${name}${note ? `<small>${note}</small>` : ''}</span><div class="seg prizes" role="group" aria-label="${name}">${opts.map(([v, n]) => (owned(k, v) ? `<button data-act="pick" data-k="${k}" data-v="${v}" aria-pressed="${S[k] === v}">${n}</button>` : `<button data-act="locked" data-id="${k}:${v}" aria-label="${n}, locked">${icon('lock')}${n}</button>`)).join('')}</div></div>`;
   const top = sheet.scrollTop, keep = sheet.dataset.kind === 'settings' && sheetOpen();
   openSheet(sheetHead('Settings') + `
-  <h3>Playing</h3>${sw('timer', 'Show the timer', 'Your times are kept either way.')}${sw('left', 'Show how many are left')}
+  <h3>Playing</h3>${sw('timer', 'Show the timer', 'Your times are kept either way.')}${sw('ghost', 'Race your best game', 'A ghost shows how far you’d got by now. It needs the timer.')}${sw('left', 'Show how many are left')}
   ${pick('limit', 'Wrong taps allowed', [[0, 'Any number'], [5, '5'], [3, '3']])}${sw('awake', 'Keep the screen on')}
   <h3>Look and feel</h3>${pick('theme', 'Theme', [['auto', 'Auto'], ['day', 'Day'], ['paper', 'Paper'], ['night', 'Night'], ['black', 'Black']])}
-  <div class="set col"><span>Colour</span><div class="inks" role="group" aria-label="Colour">${ACCENTS.map((a) => `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${a[0].toUpperCase() + a.slice(1)}"></button>`).join('')}</div></div>
+  <div class="set col"><span>Colour</span><div class="inks" role="group" aria-label="Colour">${ACCENTS.map((a) => !owned('accent', a) ? `<button data-act="locked" data-id="accent:${a}" data-accent="${a}" aria-label="${a[0].toUpperCase() + a.slice(1)}, locked">${icon('lock')}</button>` : `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${a[0].toUpperCase() + a.slice(1)}"></button>`).join('')}</div></div>
+  ${prizes('confetti', 'Confetti', [['spots', 'Spots'], ['hearts', 'Hearts'], ['stars', 'Stars'], ['snow', 'Snow'], ['paws', 'Paws']])}${prizes('marks', 'Emoji results', [['spots', 'Spots'], ['hearts', 'Hearts'], ['fruit', 'Fruit']], `${faces().join(' ')} Hidden hounds always has dogs.`)}
   ${sw('motion', 'Animations')}${sw('sounds', 'Sounds')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}
   <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}<button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
   <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
@@ -968,7 +1114,7 @@ const actions = {
   playToday: () => { const p = todaysPick(); playDaily(p.k, p.type, p.level); },
   daily: () => { closeSheet(); prefs.type = 'classic'; prefs.level = 'easy'; savePrefs(); cameFrom = 'home'; const p = todaysPick(); playDaily(p.k, p.type, p.level); },
   resume: (d) => { const x = games.find((y) => y.id === d.id); if (x) { closeSheet(); g = x; enterGame(); } },
-  saved: () => openSheet(sheetHead('On the go') + `<div class="list">${games.map((x) => `<div class="saved"><button class="row" data-act="resume" data-id="${x.id}">${thumbOf(x)}<span class="grow"><strong>${x.kind === 'normal' || x.kind === 'daily' ? typeById(x.type).name : titleOf(x)}</strong><span>${x.kind === 'daily' ? `${shortDay(x.date)}, ` : ''}${x.level && x.kind !== 'photo' && x.kind !== 'made' ? `${levelById(x.level).name}, ` : ''}${progress(x)} found</span></span></button><button class="icon-btn" data-act="discard" data-id="${x.id}" aria-label="Delete this one">${icon('close')}</button></div>`).join('')}</div>`, render),
+  saved: () => openSheet(sheetHead('On the go') + `<div class="list">${games.map((x) => `<div class="saved"><button class="row" data-act="resume" data-id="${x.id}">${thumbOf(x)}<span class="grow"><strong>${x.kind === 'normal' || x.kind === 'daily' ? typeById(x.type).name : titleOf(x)}</strong><span>${x.kind === 'daily' ? `${shortDay(x.date)}, ` : ''}${x.level && x.kind !== 'tour' && x.kind !== 'photo' && x.kind !== 'made' ? `${levelById(x.level).name}, ` : ''}${progress(x)} found</span></span></button><button class="icon-btn" data-act="discard" data-id="${x.id}" aria-label="Delete this one">${icon('close')}</button></div>`).join('')}</div>`, render),
   discard: (d) => { const old = games; dropGame(d.id); if (games.length) actions.saved(); else closeSheet(); toast('Deleted.', { label: 'Undo', run: () => { games = old; save('games', games.filter((x) => x.kind !== 'photo')); if (sheetOpen()) actions.saved(); else render(); } }); },
   pickDay: (d) => { day = d.k; render(); scrollTo({ top: 0, behavior: animated() ? 'smooth' : 'auto' }); },
   month: (d) => { month = new Date(month.getFullYear(), month.getMonth() + +d.n, 1); render(); },
@@ -976,7 +1122,11 @@ const actions = {
   againDaily: (d) => { closeSheet(); playDaily(d.k, d.v, d.d, true); },
   replayDaily: (d) => openReplay(d.id, view === 'daily' ? 'daily' : 'home', { daily: [d.k, d.v, d.d] }),
   practise: (d) => { closeSheet(); openGame({ type: 'classic', level: 'medium', seed: seedNow(), ed: latestEdition(), scene: nextScene('classic'), only: d.k }, { kind: 'practice' }); toast(kindOf(d.k).says, null, 4000); },
-  tour: () => { closeSheet(); prefs.taught = true; savePrefs(); games = games.filter((x) => x.kind !== 'tour'); openGame({ type: 'classic', level: 'breezy', ed: 1, ...TOUR }, { kind: 'tour' }); },
+  tour: ({ v = 'classic' }) => { closeSheet(); if (view === 'game') saveGame(); if (v === 'classic') { prefs.taught = true; savePrefs(); } games = games.filter((x) => x.kind !== 'tour'); openGame({ type: v, level: 'breezy', ed: 1, ...LESSONS[v].spec }, { kind: 'tour' }); },
+  boss: () => playBoss(), bossAgain: () => { closeSheet(); playBoss(true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.v),
+  locked: (d) => { const u = rewards.UNLOCKS.find((x) => x.id === d.id); toast(`${u.how} to unlock this.`); },
+  seeStuck: (d) => { openReplay(g.id, 'result'); if (film) { film.playing = false; seek(+d.n); } },
+  review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster, replayPoster: () => shown?.play?.(),
   // game
   hint: openHint, hintSay: sayHint, hintShow: showHint, hintClose: closeHint, card: (d) => tapCard(+d.n),
   zoomIn: () => board?.zoom(1.6), zoomOut: () => board?.zoom(1 / 1.6), swap: () => { if (!paused && !busy && !g.done) { buzz(6); board?.swap(!animated()); } },
@@ -984,7 +1134,7 @@ const actions = {
   leave: () => { if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : g.kind === 'daily' ? cameFrom : 'home') : 'home'); },
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.type = g.type; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.type, g.kind === 'tour' ? 'breezy' : g.level); },
-  menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind === 'normal' || g.kind === 'challenge' ? '<button data-act="shareGame">Share this picture</button>' : ''}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),
+  menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind === 'normal' || g.kind === 'challenge' ? '<button data-act="shareGame">Share this picture</button>' : ''}${g.kind === 'tour' ? '' : `<button data-act="tour" data-v="${g.type}">How ${typeById(g.type).name} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),
   menuPause: () => { closeSheet(); if (!paused) togglePause(); },
   shareGame: () => { closeSheet(); share(g.type === 'dog' ? 'Can you find all the dogs?' : 'Can you spot what’s different?', gameLink(g.spec)); }, shareResult,
   askRestart: () => confirmSheet('Start again?', 'Everything you’ve found goes back into hiding.', 'Start again', restart), doRestart: () => { closeSheet(); restart(); },

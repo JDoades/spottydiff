@@ -11,7 +11,7 @@ export function save(key, value) {
   try { localStorage.setItem(PRE + key, JSON.stringify(value)); return true; }
   catch { memory[key] = value; return false; }
 }
-const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs', 'replays', 'coach'];
+const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs', 'replays', 'coach', 'bosses', 'ghosts'];
 export const exportAll = () => ({ app: 'spottydiff', v: 1, data: Object.fromEntries(KEYS.map((k) => [k, load(k, null)])) });
 export function importAll(obj) {
   if (obj?.app !== 'spottydiff' || !obj.data || typeof obj.data !== 'object') return false;
@@ -23,5 +23,5 @@ export function wipe() {
 }
 export const DEFAULTS = {
   timer: false, limit: 0, left: true, awake: true, haptics: true, sounds: true,
-  theme: 'auto', accent: 'sun', motion: true,
+  theme: 'auto', accent: 'sun', motion: true, ghost: true, confetti: 'spots', marks: 'spots',
 };
