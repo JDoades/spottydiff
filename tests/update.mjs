@@ -31,7 +31,7 @@ try {
   assert.ok(Math.abs(await page.evaluate(() => scrollY) - 400) < 5);
   console.log('ok   and stays on the same page');
 
-  await page.locator('#tabs [data-v=home]').tap(); await act('type', '[data-v=classic]').tap(); await act('newGame', '[data-d=easy]').tap(); await page.locator('#board .pane').first().waitFor();
+  await page.locator('#tabs [data-v=home]').tap(); await act('play').tap(); await act('type', '[data-v=classic]').tap(); await act('newGame', '[data-d=easy]').tap(); await page.locator('#board .pane').first().waitFor();
   const g = await page.evaluate(() => JSON.parse(localStorage['spotty:games'])[0]), b = makePuzzle(g.spec).changes[0].box;
   release = 4; await look();
   await page.waitForTimeout(2500);

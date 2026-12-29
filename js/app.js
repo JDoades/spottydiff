@@ -179,8 +179,8 @@ function render() {
   document.body.dataset.view = view;
   tabs.hidden = onBoard();
   if (!tabs.hidden) tabs.innerHTML = [['home', 'Play', 'tabPlay'], ['daily', 'Daily', 'tabDaily'], ['stats', 'Stats', 'tabStats'], ['tips', 'Tips', 'tabTips']]
-    .map(([v, n, i]) => `<button data-act="go" data-v="${v}" ${view === v ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></button>`).join('');
-  ({ home: viewHome, daily: viewDaily, stats: viewStats, tips: viewTips, game: viewGame, replay: viewReplay, make: viewMake })[view]();
+    .map(([v, n, i]) => `<button data-act="go" data-v="${v}" ${(['choose', 'level'].includes(view) ? 'home' : view) === v ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></button>`).join('');
+  ({ home: viewHome, choose: viewChoose, level: viewLevel, daily: viewDaily, stats: viewStats, tips: viewTips, game: viewGame, replay: viewReplay, make: viewMake })[view]();
 }
 const pageHead = (t) => `<header class="page-head"><h1>${t}</h1><button class="icon-btn" data-act="settings" aria-label="Settings">${icon('gear')}</button></header>`;
 
@@ -209,7 +209,7 @@ const TYPE_ART = {
   torch: () => `<rect class="night" x="4" y="2" width="92" height="46" rx="8"/><circle class="glow" cx="50" cy="25" r="20"/>${put(solo('kite'), 50, 25, 32)}`,
   odd: () => [0, 1, 2, 3].map((k) => put(solo('tulip', looks('tulip', { a: k === 2 ? 'yellow' : 'red' })), 17 + k * 22, 25, 38)).join(''),
 };
-const typeArt = (id) => `<svg class="type-art" viewBox="0 0 100 50" aria-hidden="true">${TYPE_ART[id]()}</svg>`;
+const typeArt = (id) => `<svg class="type-art" data-of="${id}" viewBox="0 0 100 50" aria-hidden="true">${TYPE_ART[id]()}</svg>`;
 
 const sceneName = (id) => SCENES[id]?.name || '';
 const titleOf = (x) => (x.kind === 'boss' ? bossOf(x.date).name : x.kind === 'photo' ? 'Your photo' : x.kind === 'made' ? 'From a friend' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? (x.type === 'classic' ? 'First picture' : `How ${typeById(x.type).name} works`) : levelById(x.level).name);
@@ -217,13 +217,12 @@ const thumbOf = (x) => (x.kind === 'photo' ? `<img class="thumb" src="${x.images
 const kinds = (act, now, opts = TYPES) => `<div class="seg grid" role="group" aria-label="Type of game">${opts.map((v) => `<button data-act="${act}" data-v="${v.id}" aria-pressed="${now === v.id}">${v.name}</button>`).join('')}</div>`;
 const progress = (x) => `${x.found.length} of ${x.goal}`;
 
-/** A box for each level, showing how that day's picture went. With no day, it's for new pictures: the daily if it's waiting, then best times. */
+/** A box for each level, showing how that day's picture went. */
 function levelBoxes(type, k) {
   const levels = levelsFor(type);
   return `<div class="boxes ${levels.length === 5 ? 'by5' : ''}" role="group" aria-label="Level">${levels.map((l) => {
-    const r = k && solvedOn(k, type, l.id), open = k && openDaily(k, type, l.id), waiting = !k && dailyWaiting(type, l.id), best = k ? Infinity : bestTime(l.id, type), n = LEVELS.indexOf(l) + 1;
-    const note = r ? fmt(r.t) : open ? progress(open) : waiting ? 'Daily' : best < Infinity ? fmt(best) : 'Play';
-    return `<button data-act="${k ? 'playDaily' : 'newGame'}" data-k="${k || ''}" data-v="${type}" data-d="${l.id}" class="${r ? (r.on ? 'done' : 'late') : open ? 'open' : ''}" aria-label="${l.name}, ${r ? `finished in ${fmt(r.t)}` : open ? `${progress(open)} found` : waiting ? 'today’s daily' : best < Infinity ? `best time ${fmt(best)}` : 'not played yet'}">${r ? icon('tick') : spots(n)}<strong>${l.name}</strong><span class="num ${waiting ? 'tag' : ''}">${note}</span></button>`;
+    const r = solvedOn(k, type, l.id), open = openDaily(k, type, l.id);
+    return `<button data-act="playDaily" data-k="${k}" data-v="${type}" data-d="${l.id}" class="${r ? (r.on ? 'done' : 'late') : open ? 'open' : ''}" aria-label="${l.name}, ${r ? `finished in ${fmt(r.t)}` : open ? `${progress(open)} found` : 'not played yet'}">${r ? icon('tick') : spots(LEVELS.indexOf(l) + 1)}<strong>${l.name}</strong><span class="num">${r ? fmt(r.t) : open ? progress(open) : 'Play'}</span></button>`;
   }).join('')}</div>`;
 }
 /** Shares everything finished that day, once there's something to share. */
@@ -243,37 +242,45 @@ function lessonLink(type) {
   return type !== 'classic' && !records.some((r) => r.v === type) ? `<button class="row card learn" data-act="tour" data-v="${type}">${icon('tabTips')}<span class="grow"><strong>New to ${name}?</strong><span>Learn it on a very easy one.</span></span><span class="end">Show me</span></button>`
     : type !== 'classic' ? `<button class="text-btn" data-act="tour" data-v="${type}">How ${name} works</button>` : '';
 }
-function typeSheet(type) {
-  const t = typeById(type), k = dayKey();
-  prefs.type = type; savePrefs();
-  openSheet(sheetHead(t.name) + `<p class="hintline top">${t.blurb}</p>
-    ${records.some((x) => x.v === type) ? '' : lessonLink(type)}${levelBoxes(type)}<p class="hintline">Your first go at each level every day is its daily, the same one everybody gets.</p>
-    ${levelsFor(type).every((l) => dailyWaiting(type, l.id)) ? '' : `<h3>Today’s ${t.name}</h3>${levelBoxes(type, k)}`}${shareDayButton(k)}${hatLine(k, type)}${records.some((x) => x.v === type) ? lessonLink(type) : ''}`);
-}
 
-/** Today's picture for the big button: the type and level they last played, or the next one up that isn't done. */
+/** Which of today's to play next: the type and level they last played, or the next one up that isn't done. */
 function todaysPick() {
   const k = dayKey(), type = prefs.type, ids = levelsFor(type).map((l) => l.id), at = Math.max(0, ids.indexOf(prefs.level || 'breezy'));
   const level = [...ids.slice(at), ...ids.slice(0, at).reverse()].find((d) => !solvedOn(k, type, d)) || ids[at];
   return { k, type, level, spec: dailySpec(k, type, level) };
 }
-const picture = (type, spec) => (type === 'odd' ? `<span class="thumb plain">${typeArt('odd')}</span>` : thumb(spec));
 
+const isNew = () => !records.length && !prefs.taught;
+/** Kept to what anyone needs: carry on, or play. This week's boss waits here until it's beaten, but not for someone brand new. */
 function viewHome() {
-  const cur = games[0], st = streaks().now, today = dayKey(), pick = todaysPick(), n = resultsOn(today).length, fresh = !records.length && !games.length && !prefs.taught;
-  app.innerHTML = pageHead(`<button data-act="about" aria-label="${NAME}. Version and what’s new">${NAME}</button>`) + (fresh ? `
-  <button class="hero" data-act="tour">${thumb({ type: 'classic', level: 'breezy', seed: TOUR.seed, scene: TOUR.scene, ed: 1 })}
-    <span class="hero-text"><strong>Can you spot what’s changed?</strong><span>Two pictures, nearly the same.</span></span><span class="hero-go">${icon('play')}Play</span></button>` : `
-  ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${thumbOf(cur)}<span class="grow"><strong>Carry on</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${typeById(cur.type).name}` : cur.kind === 'normal' ? typeById(cur.type).name : titleOf(cur)}</span><span class="num">${progress(cur)} found</span></span>${icon('play')}</button>` : ''}
-  ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length - 1, 'other picture')} on the go</button>` : ''}
-  <button class="hero" data-act="playToday">${picture(pick.type, pick.spec)}${st ? `<span class="flame" role="img" aria-label="${plural(st, 'day')} in a row">${icon('flame')}${st}</span>` : ''}
-    <span class="hero-text"><strong>Today’s picture</strong><span>${typeById(pick.type).name}, ${levelById(pick.level).name}${n ? `. ${n} done today` : ''}</span></span><span class="hero-go">${icon('play')}Play</span></button>
-  ${reviewCard()}${bossCard()}`) + `
-  <h2 class="section">Pick a game</h2>
-  <div class="types">${TYPES.map((t) => `<button data-act="type" data-v="${t.id}">${typeArt(t.id)}<strong>${t.name}</strong><span>${t.blurb}</span></button>`).join('')}</div>
+  const cur = games[0], st = streaks().now, today = dayKey();
+  const kind = cur && (cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${typeById(cur.type).name}` : cur.kind === 'normal' ? typeById(cur.type).name : titleOf(cur));
+  app.innerHTML = `<div class="home">${pageHead(`<button data-act="about" aria-label="${NAME}. Version and what’s new">${NAME}</button>`)}
+  <div class="middle">${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${thumbOf(cur)}<span class="grow"><strong>Carry on</strong><span>${kind}</span><span class="num">${progress(cur)} found</span></span></button>` : thumb(dailySpec(today, 'classic', 'breezy'), 'cover')}
+  <button class="btn primary play" data-act="play">${icon('play')}Play now</button>
+  ${isNew() ? '<button class="btn wide learn-how" data-act="tour">Never played? Learn how</button>' : ''}
+  ${st ? `<p class="streak">${icon('flame')}${plural(st, 'day')} in a row</p>` : ''}${isNew() || bosses[bossDay()] || (cur && cur === openBoss(bossDay())) ? '' : bossCard()}${reviewCard()}</div>
+  ${standalone() ? `${records.length ? '' : '<button class="text-btn" data-act="bring">Bring my scores from the browser</button>'}<button class="text-btn" data-act="openCopied">Open a copied link</button>` : `<button class="text-btn" data-act="install">Install ${NAME} on this device</button>`}</div>`;
+}
+const stepHead = (t, back) => `<header class="page-head step"><button class="icon-btn" data-act="go" data-v="${back}" aria-label="Back">${icon('back')}</button><h1>${t}</h1></header>`;
+const SIMPLE = ['classic', 'dog', 'odd']; // nothing to learn first
+/** First, which game. */
+function viewChoose() {
+  const last = records.length > 1 && records.at(-1).v;
+  const list = (ts) => `<div class="types">${ts.map((t) => `<button class="card" data-act="type" data-v="${t.id}">${typeArt(t.id)}<span class="grow"><strong>${t.name}${t.id === last ? ' <small class="tag">Last played</small>' : ''}</strong><span>${t.blurb}</span></span></button>`).join('')}</div>`;
+  app.innerHTML = stepHead('Choose a game', 'home') + `
+  ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length, 'unfinished picture')}</button>` : ''}
+  ${list(SIMPLE.map(typeById))}
+  <h2 class="section">With a twist</h2>${list(TYPES.filter((t) => !SIMPLE.includes(t.id)))}
   <h2 class="section">Make your own</h2>
-  <div class="duo"><button class="btn" data-act="photo">${icon('camera')}Use a photo</button><button class="btn" data-act="make">${icon('brush')}For a friend</button></div>
-  ${standalone() ? '' : `<button class="text-btn wide" data-act="install">Install ${NAME} to play full screen and offline</button>`}${standalone() ? `${records.length ? '' : '<button class="text-btn wide" data-act="bring">Bring my scores from the browser</button>'}<button class="text-btn wide" data-act="openCopied">Open a copied link</button>` : ''}`;
+  <div class="duo"><button class="btn" data-act="photo">${icon('camera')}Use a photo</button><button class="btn" data-act="make">${icon('brush')}For a friend</button></div>`;
+}
+/** Then how hard. */
+function viewLevel() {
+  const t = typeById(prefs.type);
+  app.innerHTML = stepHead('How hard?', 'choose') + `
+  <div class="chosen">${typeArt(t.id)}<span class="grow"><strong>${t.name}</strong><span>${t.blurb}</span></span></div>${lessonLink(t.id)}
+  <div class="list levels">${levelsFor(t.id).map((l, k) => { const best = bestTime(l.id, t.id); return `<button class="row" data-act="newGame" data-v="${t.id}" data-d="${l.id}">${spots(LEVELS.indexOf(l) + 1)}<span class="grow"><strong>${l.name}</strong><span>${t.blurbs?.[k] || l.blurb}</span></span><span class="end num">${best < Infinity ? `<small>Best</small> ${fmt(best)}` : ''}</span></button>`; }).join('')}</div>`;
 }
 
 // ---- the weekly boss
@@ -286,6 +293,7 @@ function bossCard() {
 }
 function playBoss(k = bossDay(), again) {
   const b = bossOf(k), open = openBoss(b.k);
+  if (view !== 'game') cameFrom = view === 'daily' ? 'daily' : 'home';
   if (!again && bosses[b.k]) return bossResult(b.k);
   if (open) { g = open; return enterGame(); }
   openGame(b.spec, { kind: 'boss', date: b.k, replay: !!bosses[b.k] });
@@ -370,6 +378,7 @@ function viewDaily() {
   <div class="day-head"><p>${day === today ? 'Today' : 'Looking back at'}</p><h2>${niceDay(day)}</h2></div>
   ${kinds('typePick', type)}<p class="hintline">${typeById(type).blurb}</p>${levelBoxes(type, day)}
   ${shareDayButton(day)}${hatLine(day, type)}${lessonLink(type)}
+  <h2 class="section">Weekly boss</h2>${bossCard()}
   <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies finished</dt><dd>${Object.keys(daily).reduce((a, k) => a + resultsOn(k).length, 0)}</dd></div></dl>
   <div class="row card savers">${icon('shield')}<span class="grow"><strong>${plural(s.savers, 'streak saver')}</strong><span>${s.savers ? 'Used by itself if you miss a day.' : 'Keeps your streak going if you miss a day.'} ${s.toSaver ? `${plural(s.toSaver, 'more day')} in a row earns ${s.savers ? 'another' : 'one'}.` : 'That’s the most you can hold.'}</span></span></div>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button class="icon-btn" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('next')}</button></div>
@@ -1034,7 +1043,7 @@ function whichWay(h) {
   $('#to-app').onclick = async () => {
     if (!await copy(`${baseURL()}#${h}`)) return;
     prefs.links = 'app'; savePrefs();
-    openSheet(`<h2>Link copied</h2><ol class="tips"><li>Open <strong>${NAME}</strong> from your home screen.</li><li>Scroll to the bottom and tap <strong>Open a copied link</strong>.</li><li>If your phone asks, tap <strong>Paste</strong>.</li></ol><div class="stack"><button class="btn primary" data-act="closeSheet">Got it</button></div>`);
+    openSheet(`<h2>Link copied</h2><ol class="tips"><li>Open <strong>${NAME}</strong> from your home screen.</li><li>Tap <strong>Open a copied link</strong>, at the bottom.</li><li>If your phone asks, tap <strong>Paste</strong>.</li></ol><div class="stack"><button class="btn primary" data-act="closeSheet">Got it</button></div>`);
   };
 }
 // The clipboard has to be the first thing a tap does, or Safari may refuse.
@@ -1188,10 +1197,9 @@ function settings() {
 
 const actions = {
   go: (d) => go(d.v), settings, closeSheet, about: aboutSheet,
-  type: (d) => typeSheet(d.v), typePick: (d) => { prefs.type = d.v; savePrefs(); render(); }, statType: (d) => { statType = d.v; render(); },
+  play: () => go('choose'), type: (d) => { prefs.type = d.v; savePrefs(); go('level'); }, typePick: (d) => { prefs.type = d.v; savePrefs(); render(); }, statType: (d) => { statType = d.v; render(); },
   newGame: (d) => { closeSheet(); newGame(d.v, d.d); },
   playDaily: (d) => { closeSheet(); playDaily(d.k, d.v, d.d); },
-  playToday: () => { const p = todaysPick(); playDaily(p.k, p.type, p.level); },
   daily: () => { closeSheet(); prefs.type = 'classic'; prefs.level = 'easy'; savePrefs(); cameFrom = 'home'; const p = todaysPick(); playDaily(p.k, p.type, p.level); },
   resume: (d) => { const x = games.find((y) => y.id === d.id); if (x) { closeSheet(); g = x; enterGame(); } },
   saved: () => openSheet(sheetHead('On the go') + `<div class="list">${games.map((x) => `<div class="saved"><button class="row" data-act="resume" data-id="${x.id}">${thumbOf(x)}<span class="grow"><strong>${x.kind === 'normal' || x.kind === 'daily' ? typeById(x.type).name : titleOf(x)}</strong><span>${x.kind === 'daily' ? `${shortDay(x.date)}, ` : ''}${x.level && x.kind !== 'tour' && x.kind !== 'photo' && x.kind !== 'made' ? `${levelById(x.level).name}, ` : ''}${progress(x)} found</span></span></button><button class="icon-btn" data-act="discard" data-id="${x.id}" aria-label="Delete this one">${icon('close')}</button></div>`).join('')}</div>`, render),
@@ -1211,7 +1219,7 @@ const actions = {
   hint: openHint, hintSay: sayHint, hintShow: showHint, hintClose: closeHint, card: (d) => tapCard(+d.n),
   zoomIn: () => board?.zoom(1.6), zoomOut: () => board?.zoom(1 / 1.6), swap: () => { if (!paused && !busy && !g.done) { buzz(6); board?.swap(!animated()); } },
   pause: togglePause, result: () => resultSheet(),
-  leave: () => { if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : g.kind === 'daily' ? cameFrom : 'home') : 'home'); },
+  leave: () => { if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : big() ? cameFrom : 'home') : view === 'level' ? 'choose' : 'home'); },
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.type = g.type; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.type, g.kind === 'tour' ? 'breezy' : g.level); },
   menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind !== 'photo' ? '<button data-act="shareGame">Share this picture</button>' : ''}${g.kind === 'tour' ? '' : `<button data-act="tour" data-v="${g.type}">How ${typeById(g.type).name} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),
@@ -1278,7 +1286,7 @@ applyTheme();
 // After an update, carry on from the same place.
 let was = null;
 try { was = JSON.parse(sessionStorage['spotty:at'] || 'null'); delete sessionStorage['spotty:at']; } catch {}
-if (['daily', 'stats', 'tips'].includes(was?.[0])) go(was[0]); else render();
+if (['choose', 'level', 'daily', 'stats', 'tips'].includes(was?.[0])) go(was[0]); else render();
 if (was) scrollTo(0, was[1]);
 readHash();
 if (standalone()) navigator.storage?.persist?.().catch(() => {});
