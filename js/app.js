@@ -42,6 +42,7 @@ let board = null;
 let hint = null;
 let paused = false, busy = false;
 let month = null, day = null; // on the Daily page
+let lesson = null;            // worked example on show
 let film = null;              // replay being watched
 let won = null;               // the last result shown, so it can be opened again
 let make = null;              // picture being made for a friend
@@ -164,11 +165,12 @@ darkQuery.addEventListener('change', applyTheme);
 
 // ------------------------------------------------------------------- views
 
-const onBoard = () => view === 'game' || view === 'replay' || view === 'make';
+const onBoard = () => ['game', 'replay', 'make', 'watch'].includes(view);
 function go(v) {
   if (view === 'game' && v !== 'game') { saveGame(); releaseWake(); hideToast(); }
   if (film) { clearTimeout(film.timer); if (v !== 'replay') film = null; }
   if (v !== 'make') make = null;
+  if (v !== 'watch' && lesson) { clearTimeout(lesson.timer); lesson = null; }
   fx.stop();
   view = v; hint = null; board = null;
   if (v !== 'home') guard();
@@ -180,7 +182,7 @@ function render() {
   tabs.hidden = onBoard();
   if (!tabs.hidden) tabs.innerHTML = [['home', 'Play', 'tabPlay'], ['daily', 'Daily', 'tabDaily'], ['stats', 'Stats', 'tabStats'], ['tips', 'Tips', 'tabTips']]
     .map(([v, n, i]) => `<button data-act="go" data-v="${v}" ${(['choose', 'level'].includes(view) ? 'home' : view) === v ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></button>`).join('');
-  ({ home: viewHome, choose: viewChoose, level: viewLevel, daily: viewDaily, stats: viewStats, tips: viewTips, game: viewGame, replay: viewReplay, make: viewMake })[view]();
+  ({ home: viewHome, choose: viewChoose, level: viewLevel, daily: viewDaily, stats: viewStats, tips: viewTips, game: viewGame, replay: viewReplay, make: viewMake, watch: viewWatch })[view]();
 }
 const pageHead = (t) => `<header class="page-head"><h1>${t}</h1><button class="icon-btn" data-act="settings" aria-label="Settings">${icon('gear')}</button></header>`;
 
@@ -417,11 +419,11 @@ const DEMOS = {
 };
 const demo = (kind) => { const [a, b] = DEMOS[kind](); return `<svg class="demo" viewBox="0 0 100 50" aria-hidden="true"><g class="was">${a}</g><g class="now">${b}</g></svg>`; };
 function viewTips() {
-  const row = (k, sub) => `<button class="tip" data-act="practise" data-k="${k.id}" aria-label="Practise ${k.name}">${demo(k.id)}<span class="grow"><strong>${k.name}</strong><span>${sub}</span></span>${icon('play')}</button>`;
+  const row = (k, sub) => `<button class="tip" data-act="watch" data-k="${k.id}" aria-label="${k.name}. Watch an example">${demo(k.id)}<span class="grow"><strong>${k.name}</strong><span>${sub}</span></span>${icon('play')}</button>`;
   const weak = weakest(coach);
   app.innerHTML = pageHead('Tips') + `
   ${weak.length ? `<h2 class="section first">The ones that catch you out</h2><div class="tiplist">${weak.map((w) => row(kindOf(w.kind), `${plural(w.n, 'hint')} so far`)).join('')}</div>` : ''}
-  <h2 class="section ${weak.length ? '' : 'first'}">What can change</h2><p class="hintline top">Tap one to practise it.</p>
+  <h2 class="section ${weak.length ? '' : 'first'}">What can change</h2><p class="hintline top">Tap one to see it found in a real picture, then try it yourself.</p>
   <div class="tiplist">${KINDS.map((k) => row(k, TIPS[k.id])).join('')}</div>
   <h2 class="section">How each game works</h2><p class="hintline top">A very easy picture that shows you what to do.</p>
   <div class="tiplist">${TYPES.map((t) => `<button class="tip" data-act="tour" data-v="${t.id}" aria-label="Learn ${t.name}"><span class="demo">${typeArt(t.id)}</span><span class="grow"><strong>${t.name}</strong><span>${t.blurb}</span></span>${icon('play')}</button>`).join('')}</div>
@@ -432,6 +434,35 @@ function viewTips() {
     <li>The first <strong>Hint</strong> only shows you where to look. It’s free, but it turns that one blue in your result.</li>
     <li>In <strong>Hidden hounds</strong>, look for ears and noses sticking out from behind things. Cats and foxes don’t count.</li>
     <li>With a keyboard: arrows to move, Enter to tap, + and − to zoom, H for a hint, S to swap pictures.</li></ul>`;
+}
+
+/** One change of a kind, found a step at a time in a real picture. */
+function openExample(k) {
+  closeSheet();
+  const p = makePuzzle({ type: 'classic', level: 'medium', seed: `show-${k}`, ed: 1, only: k }), c = p.changes.filter((x) => x.k === k).sort((a, b) => (b.size || 0) - (a.size || 0))[0];
+  puzzle = { ...p, changes: [c] };
+  lesson = { k, at: 0, auto: animated() };
+  go('watch');
+}
+function viewWatch() {
+  app.innerHTML = `<div class="game" data-type="classic" data-two data-watch><header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button><div class="title"><strong>${kindOf(lesson.k).name}</strong><span>Watch how it’s found</span></div></header>
+  <div class="board-wrap"><div class="board" id="board"></div></div>
+  <div class="tray"><div class="hintbox"><p class="say" id="example-say" aria-live="polite"></p><div class="duo"><button class="btn" id="example-go"></button><button class="btn primary" data-act="practise" data-k="${lesson.k}">Try it</button></div></div></div></div>`;
+  board = makeBoard($('#board'), puzzle);
+  example(0);
+}
+function example(at) {
+  const mine = lesson, on = board, c = puzzle.changes[0], [x0, y0, x1, y1] = c.box, next = $('#example-go');
+  clearTimeout(mine.timer);
+  mine.at = at;
+  $('#example-say').textContent = [TIPS[mine.k], 'Look closely at this part, first in one picture and then in the other.', kindOf(mine.k).says, 'That’s the one! Now you try.'][at];
+  on.spot(at === 1 ? [Math.max(2, x0 - 45), Math.max(2, y0 - 35), Math.min(W - 2, x1 + 45), Math.min(H - 2, y1 + 35)] : null);
+  on.rings(at === 3 ? [{ box: c.box }] : [], 0); on.flick(null);
+  if (at === 2) { on.zoomTo(c.box); if (animated()) [500, 1000, 1500, 2000, 2500, 3000].forEach((ms, k) => setTimeout(() => { if (lesson === mine && board === on && mine.at === 2) on.flick(k % 2 ? null : 1); }, ms)); } else on.whole();
+  if (at === 3 && animated() && c.i >= 0) fx.wiggle(on.panes, c.i);
+  next.textContent = at === 3 ? 'Watch again' : 'Next'; next.dataset.act = at === 3 ? 'exampleAgain' : 'exampleNext';
+  const roll = () => { mine.timer = setTimeout(() => { if (lesson !== mine) return; if (document.hidden) roll(); else example(at + 1); }, [5000, 3500, 4200][at]); };
+  if (mine.auto && at < 3) roll();
 }
 
 // -------------------------------------------------------------------- game
@@ -550,7 +581,7 @@ const tourSays = () => (g.kind === 'tour' && LESSONS[g.type].says[g.found.length
 function race() {
   const el = $('#race'), boss = g.kind === 'boss';
   if (!el) return;
-  el.hidden = g.done || !(boss || (g.ghost && (g.ghost.friend || (S.ghost && S.timer))));
+  el.hidden = g.done || !(boss || (g.ghost && (g.ghost.friend || S.ghost)));
   if (el.hidden) return;
   const me = Math.round((g.found.length / g.goal) * 100), them = boss ? health(g) : Math.round(rewards.ghostAt(g.ghost, g.t) * 1000) / 10, key = `${me} ${them}`;
   if (el._s === key) return;
@@ -909,6 +940,8 @@ function drawMake() {
 }
 const WAYS = { gone: 'Take it away', colour: 'Change its colour', swap: 'Swap it for something else', size: 'Change its size', flip: 'Turn it round', moved: 'Move it', part: 'Take a bit off', any: 'Change its pattern', turn: 'Turn part of it' };
 /** Offers the ways to change whatever was tapped. */
+/** A change to most of the background. Tapping anywhere would find it, and nothing else could be changed. The engine leaves the same ones out. */
+const vast = (b) => b[2] - b[0] > 190 && b[3] - b[1] > 150;
 function pickThing(x, y, near) {
   const { menu, spec, pic } = make, used = spec.use.findIndex((n) => { const b = menu[n].box; return x >= b[0] - 4 && x <= b[2] + 4 && y >= b[1] - 4 && y <= b[3] + 4; });
   if (used >= 0) { spec.use.splice(used, 1); buzz(8); drawMake(); return toast('Changed back.'); }
@@ -917,7 +950,7 @@ function pickThing(x, y, near) {
   while (k >= 0 && !covers(pic.items[k], x, y)) k--;
   if (k < 0) k = pic.items.map((i, n) => ({ n, at: hit([{ box: boxOf(i) }], x, y, near) })).filter((o) => o.at === 0).at(-1)?.n ?? -1;
   const clear = (c) => !spec.use.some((n) => { const b = menu[n].box, a = c.box; return Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > -8 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > -8; });
-  const mine = menu.map((c, n) => ({ c, n })).filter(({ c }) => c.i === k && clear(c) && (k >= 0 || hit([c], x, y, near) === 0));
+  const mine = menu.map((c, n) => ({ c, n })).filter(({ c }) => c.i === k && !vast(c.box) && clear(c) && (k >= 0 || hit([c], x, y, near) === 0));
   const best = {};
   for (const o of mine) if (!best[o.c.k] || o.c.size > best[o.c.k].c.size) best[o.c.k] = o;
   const list = KINDS.map((t) => best[t.id]).filter(Boolean);
@@ -1179,7 +1212,7 @@ function settings() {
   const prizes = (k, name, opts, note = '') => `<div class="set col"><span>${name}${note ? `<small>${note}</small>` : ''}</span><div class="seg prizes" role="group" aria-label="${name}">${opts.map(([v, n]) => (owned(k, v) ? `<button data-act="pick" data-k="${k}" data-v="${v}" aria-pressed="${S[k] === v}">${n}</button>` : `<button data-act="locked" data-id="${k}:${v}" aria-label="${n}, locked">${icon('lock')}${n}</button>`)).join('')}</div></div>`;
   const top = sheet.scrollTop, keep = sheet.dataset.kind === 'settings' && sheetOpen();
   openSheet(sheetHead('Settings') + `
-  <h3>Playing</h3>${sw('timer', 'Show the timer', 'Your times are kept either way.')}${sw('ghost', 'Race your best game', 'A ghost shows how far you’d got by now. It needs the timer.')}${sw('left', 'Show how many are left')}
+  <h3>Playing</h3>${sw('timer', 'Show the timer', 'Your times are kept either way.')}${sw('ghost', 'Race your best game', 'A ghost shows how far you’d got by now.')}${sw('left', 'Show how many are left')}
   ${pick('limit', 'Wrong taps allowed', [[0, 'Any number'], [5, '5'], [3, '3']])}${sw('awake', 'Keep the screen on')}
   <h3>Look and feel</h3>${pick('theme', 'Theme', [['auto', 'Auto'], ['day', 'Day'], ['paper', 'Paper'], ['night', 'Night'], ['black', 'Black']])}
   <div class="set col"><span>Colour</span><div class="inks" role="group" aria-label="Colour">${ACCENTS.map((a) => !owned('accent', a) ? `<button data-act="locked" data-id="accent:${a}" data-accent="${a}" aria-label="${a[0].toUpperCase() + a.slice(1)}, locked">${icon('lock')}</button>` : `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${a[0].toUpperCase() + a.slice(1)}"></button>`).join('')}</div></div>
@@ -1209,6 +1242,7 @@ const actions = {
   shareDay: (d) => shareDay(d.k), shareDaily: (d) => shareDaily(d.k, d.v, d.d), shareRecord: (d) => shareRecord(records[+d.n]),
   againDaily: (d) => { closeSheet(); playDaily(d.k, d.v, d.d, true); },
   replayDaily: (d) => openReplay(d.id, view === 'daily' ? 'daily' : 'home', { daily: [d.k, d.v, d.d] }),
+  watch: (d) => openExample(d.k), exampleNext: () => { lesson.auto = false; example(lesson.at < 3 ? lesson.at + 1 : 0); }, exampleAgain: () => { lesson.auto = animated(); example(0); },
   practise: (d) => { closeSheet(); openGame({ type: 'classic', level: 'medium', seed: seedNow(), ed: latestEdition(), scene: nextScene('classic'), only: d.k }, { kind: 'practice' }); toast(kindOf(d.k).says, null, 4000); },
   tour: ({ v = 'classic' }) => { closeSheet(); if (view === 'game') saveGame(); if (v === 'classic') { prefs.taught = true; savePrefs(); } games = games.filter((x) => x.kind !== 'tour'); openGame({ type: v, level: 'breezy', ed: 1, ...LESSONS[v].spec }, { kind: 'tour' }); },
   boss: () => playBoss(), bossAgain: (d) => { closeSheet(); playBoss(d.k, true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.v),
@@ -1219,7 +1253,7 @@ const actions = {
   hint: openHint, hintSay: sayHint, hintShow: showHint, hintClose: closeHint, card: (d) => tapCard(+d.n),
   zoomIn: () => board?.zoom(1.6), zoomOut: () => board?.zoom(1 / 1.6), swap: () => { if (!paused && !busy && !g.done) { buzz(6); board?.swap(!animated()); } },
   pause: togglePause, result: () => resultSheet(),
-  leave: () => { if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : big() ? cameFrom : 'home') : view === 'level' ? 'choose' : 'home'); },
+  leave: () => { if (view === 'watch') return go('tips'); if (film?.won) return backToResult(); if (film) return go(film.from); go(view === 'game' ? (g.kind === 'practice' ? 'tips' : big() ? cameFrom : 'home') : view === 'level' ? 'choose' : 'home'); },
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.type = g.type; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.type, g.kind === 'tour' ? 'breezy' : g.level); },
   menu: () => openSheet(sheetHead(titleOf(g)) + `<div class="menu">${g.done ? '' : `<button data-act="menuPause">Pause</button>`}${g.kind !== 'photo' ? '<button data-act="shareGame">Share this picture</button>' : ''}${g.kind === 'tour' ? '' : `<button data-act="tour" data-v="${g.type}">How ${typeById(g.type).name} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show me the answers</button>'}</div>`),

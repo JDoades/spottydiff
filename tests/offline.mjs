@@ -28,7 +28,7 @@ try {
   console.log(`ok   ${made} new pictures made`);
   await page.locator('#tabs [data-v=daily]').tap(); await act('typePick', '[data-v=dog]').tap(); await act('playDaily', '[data-d=easy]').tap(); await act('hint').tap(); await page.locator('#hintbox').waitFor(); await act('hintClose').tap(); await act('leave').tap();
   console.log('ok   dailies and hints');
-  await page.locator('#tabs [data-v=tips]').tap(); await act('practise', '[data-k=flip]').tap(); await page.locator('.tools').waitFor(); await act('leave').tap();
+  await page.locator('#tabs [data-v=tips]').tap(); await act('watch', '[data-k=flip]').tap(); await act('practise').tap(); await page.locator('.tools').waitFor(); await act('leave').tap();
   await page.locator('#tabs [data-v=home]').tap(); await act('play').tap(); await act('make').tap(); await page.locator('.making').waitFor(); await act('leave').tap();
   await act('play').tap();
   const [f] = await Promise.all([page.waitForEvent('filechooser'), act('photo').tap()]); await f.setFiles(blank); await page.locator('#sheet h2', { hasText: 'tricky' }).waitFor(); await page.locator('#sheet [data-act=closeSheet]').tap();

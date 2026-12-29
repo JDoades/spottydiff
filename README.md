@@ -12,7 +12,7 @@ A spot-the-difference game for phones that installs to the home screen and works
 - Hints that start with a free look at the right area. Then it can tell you what kind of thing to look for, or show you.
 - Emoji results at the end of every game and in Stats, and links that challenge a friend to beat your time.
 - A puzzle made from your own photo, which never leaves the phone, and pictures you change yourself and send to somebody.
-- A replay of each finished game that stops where you looked longest, tips, and practice at the kinds of change that catch you out.
+- A replay of each finished game that stops where you looked longest, a worked example of every kind of change, and practice at the ones that catch you out.
 
 ## Add more art
 

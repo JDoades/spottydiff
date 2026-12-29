@@ -119,11 +119,11 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .poster { margin-top: .8rem; display: grid; place-items: center; } .poster canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 58dvh; border-radius: 1rem; }
 
 /* ---- a game */
-:is([data-view=game], [data-view=replay], [data-view=make]) #app { max-width: none; padding: 0; }
+:is([data-view=game], [data-view=replay], [data-view=make], [data-view=watch]) #app { max-width: none; padding: 0; }
 .game { --safe: calc(env(safe-area-inset-top) + env(safe-area-inset-bottom)); --tray: 6.7rem; --free: calc(100dvh - var(--safe) - 4.2rem - var(--tray)); --w: min(100vw - 12px, var(--free) * 4 / 3, 56rem);
   height: 100dvh; display: flex; flex-direction: column; align-items: center; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + .5rem) env(safe-area-inset-left); }
 .game[data-two] { --w: min(100vw - 12px, (var(--free) - 6px) * 2 / 3, 44rem); }
-.game[data-tour] { --tray: 12.2rem; } .game[data-type=dog] { --tray: 9rem; } .game[data-tour][data-type=dog] { --tray: 13.8rem; } .game[data-film] { --tray: 11.5rem; } .game.making { --tray: 7.5rem; }
+.game[data-tour] { --tray: 12.2rem; } .game[data-type=dog] { --tray: 9rem; } .game[data-tour][data-type=dog] { --tray: 13.8rem; } .game[data-film] { --tray: 11.5rem; } .game[data-watch] { --tray: 9.6rem; } .game.making { --tray: 7.5rem; }
 .bar { width: 100%; max-width: 56rem; min-height: 3.3rem; display: flex; align-items: center; gap: .3rem; padding: 0 .3rem; flex: none; }
 .bar { position: relative; } .race { position: absolute; left: 1rem; right: 1rem; bottom: -.1rem; height: .25rem; border-radius: .2rem; background: var(--line); pointer-events: none; } .race i { position: absolute; inset: 0 auto 0 0; width: var(--me); border-radius: inherit; background: var(--pen); transition: width .3s; }
 .race b { position: absolute; z-index: 1; top: 50%; left: var(--them); translate: -50% -50%; font-size: 1rem; line-height: 1; opacity: .7; transition: left .5s linear; } .race.health i { background: var(--ring); } .race.health b { opacity: 1; font-size: 1.3rem; }
@@ -166,7 +166,7 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
   .pips i { width: .95rem; height: .95rem; } .tools .swap span { display: none; } .game[data-hint] .title { display: none; }
   .game[data-hint]:not([data-tour]):has(.hint-head) { grid-template-columns: 6.6rem minmax(0, 1fr); } .game[data-hint]:has(.hint-head) .tray { justify-content: flex-end; } .hint-head p { font-size: .9rem; line-height: 1.2; }
   .hintbox { grid-auto-flow: column; align-items: center; } .hintbox .duo .btn { min-height: 2.75rem; padding: 0 .9rem; white-space: nowrap; } .hintbox .say { padding: .3rem .8rem; font-size: .85rem; max-width: 17rem; } .hint-head .icon-btn { order: 2; }
-  .game[data-film] { --tray: 0rem; } .film { grid-template-columns: 13rem 9rem auto; align-items: center; } .film .say { font-size: .82rem; min-height: 0; } .player { gap: .2rem; } .making .say { font-size: .85rem; max-width: 13rem; }
+  .game:is([data-film], [data-watch]) { --tray: 0rem; } .film { grid-template-columns: 13rem 9rem auto; align-items: center; } .film .say { font-size: .82rem; min-height: 0; } .player { gap: .2rem; } .making .say { font-size: .85rem; max-width: 13rem; }
   .board.cards { --cols2: calc(var(--rows)); --c: min((100vw - 1rem) / var(--cols2) - .5rem, (var(--free) - .5rem) / var(--cols) - .5rem); grid-template-columns: repeat(var(--rows), var(--c)); }
 }
 
